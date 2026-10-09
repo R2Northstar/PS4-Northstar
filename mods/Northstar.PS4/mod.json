@@ -48,6 +48,13 @@
       }
     },
     {
+      "Path": "ui/ps4_console_menu.nut",
+      "RunOn": "UI",
+      "UICallback": {
+        "After": "PS4ConsoleMenu_Init"
+      }
+    },
+    {
       "Path": "ui/ps4_text_entry_keyboard.nut",
       "RunOn": "UI",
       "UICallback": {

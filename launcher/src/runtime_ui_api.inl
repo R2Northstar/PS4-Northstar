@@ -265,6 +265,10 @@ int UpdateTextInput(void* vm);
 int GetTextInput(void* vm);
 int SetHostOption(void* vm);
 int IsServerListed(void* vm);
+// Defined in runtime_game_console.inl.
+int OpenConsole(void* vm);
+int CloseConsole(void* vm);
+int IsConsoleOpen(void* vm);
 int AuthResult(void* vm) {
     Struct(vm, 3);
     Boolean(vm, AtlasIdentityReady()); Seal(vm, 0);
@@ -699,6 +703,9 @@ const Registration registrations[] = {
     {"NSPS4_GetTextInput", "string", "", GetTextInput, kCtxUi},
     {"NSPS4_SetHostOption", "bool", "string name, string value", SetHostOption, kCtxUi},
     {"NSPS4_IsServerListed", "bool", "", IsServerListed, kCtxUi},
+    {"NSPS4_OpenConsole", "bool", "", OpenConsole, kCtxUi},
+    {"NSPS4_CloseConsole", "void", "", CloseConsole, kCtxUi},
+    {"NSPS4_IsConsoleOpen", "bool", "", IsConsoleOpen, kCtxUi},
     {"NSIsDedicated", "bool", "", ServerIsDedicated, kCtxServer},
     {"NSIsWritingPlayerPersistence", "bool", "", ServerWritingPersistence, kCtxServer},
     {"NSEarlyWritePlayerPersistenceForLeave", "void", "entity player", ServerWritePersistenceForLeave, kCtxServer},

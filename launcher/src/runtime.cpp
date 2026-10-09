@@ -1188,6 +1188,7 @@ bool SendChat(const char* text, bool isTeam) noexcept {
 #include "runtime_script_print.inl"
 #include "runtime_ui_callbacks.inl"
 #include "runtime_chat_ui.inl"
+#include "runtime_game_console.inl"
 
 // The constants PC defines in every VM (squirrel.cpp VMCreated): VANILLA,
 // NS_VERSION_*, MAX_FOLDER_SIZE and the mods' dependency constants
