@@ -5,12 +5,14 @@ global function PS4ConsoleMenu_Init
 // and the lobby shows the console (NSPS4_OpenConsole, runtime_game_console.inl)
 // and opens the system keyboard. A finished line runs as a console command, as
 // pressing Enter in the console does on PC, and the console stays open to show
-// the result. R3 again types the next command; L3 hides the console.
+// the result. R3 again types the next command; L3 hides the console, and it
+// hides itself when the menus close, since nothing in play can close it.
 const int PS4_CONSOLE_COMMAND_MAX = 255
 
 struct
 {
 	bool typing = false
+	bool watching = false
 } file
 
 void function PS4ConsoleMenu_Init()
@@ -30,6 +32,20 @@ void function PS4Console_Type( var button )
 	if ( !NSPS4_OpenConsole() )
 		return
 	thread PS4Console_TypeThread()
+	if ( !file.watching )
+		thread PS4Console_HideOutsideMenus()
+}
+
+void function PS4Console_HideOutsideMenus()
+{
+	file.watching = true
+	while ( NSPS4_IsConsoleOpen() )
+	{
+		if ( GetActiveMenu() == null && !file.typing )
+			NSPS4_CloseConsole()
+		WaitFrame()
+	}
+	file.watching = false
 }
 
 bool function PS4Console_IsOpen()

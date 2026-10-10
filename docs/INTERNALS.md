@@ -725,8 +725,22 @@ Registered with `ConCommand::ConCommand(this, name, callback, help, flags, compl
   a retail VPK, an enabled mod's VPK, or `maps/<map>.bsp`.
 - `ban`, `unban`, `clearbanlist`, `say`, `say_team`, mod ConCommands.
 
-The Source console exists in `client.prx` but cannot be typed into. Commands reach the game
-through scripts (`ClientCommand`), the AI harness, or `Cbuf_AddText`.
+**The developer console** (`runtime_game_console.inl`). `client.prx` keeps Source's console:
+`CGameConsole` (`GameConsole004`) is a global at `client+0x1e2ab88`, vtable `client+0xa362a0`,
+with `m_bInitialized` at `+8` and the dialog at `+0x10`. Its slots after the two destructors are
+Source's `IGameConsole`: Activate (`0x3c1460`), Initialize (`0x3c0f40`), Hide (`0x3c14a0`),
+Clear (`0x3c1530`), IsConsoleVisible (`0x3c1580`). The PS4 game never calls Initialize, and
+the engine has no `toggleconsole` command. `NSPS4_OpenConsole` initialises and activates it;
+Northstar.PS4's R3 footer (main menu, lobby, pause menus, Controls) opens it with the system
+keyboard, and a finished line runs through `ClientCommand`.
+
+The console panel (`CConsolePanel`) installs its `IConsoleDisplayFunc` (`panel+0x2a8`) with
+`ICvar::InstallConsoleDisplayFunc` (slot 25) in its constructor, and vstdlib's `ConsolePrintf`
+(slot 28) passes lines to every installed display func (with none installed it queues them).
+The engine's console printing is compiled out on PS4 (the `echo` callback, `engine+0xf1290`, is
+a bare `ret`), so the runtime feeds the console itself: script output and typed commands go into
+a 256-line ring, which the host frame passes to `ConsolePrintf` on the main thread. `echo`
+(object `engine+0x3e790e0`) is repointed to print to it.
 
 ## Chat
 
@@ -891,6 +905,19 @@ unrecognised eboot is never touched.
   with `ns_progression 1`, so the items are most likely locked on the account, which PC would
   also reset. Not yet confirmed against the account on PC.
 - A boot occasionally stalls early. The cause is not established.
+- **Campaign New Game stalls on a black screen.** New Game sets the load-screen detente
+  (`set_loading_progress_detente`, the Cooper's Logbook "Press X to continue" screen) before
+  `map sp_training`. After Cross the screen stays black and the pause menu does not draw; the
+  harness still answers. The unmodified game in the same shadPS4 build starts the level, and
+  rc2 shows the same stall, so it is the port, and older than the console work. `map
+  sp_training` without the detente loads and plays. Findings so far:
+  - the client clears the detente flag (`+0x405` of the load-screen parameters at
+    `client+0x1e2d7c8`) and sends `unpause nomsg` (`client+0x3ea22b`);
+  - the server state (`engine+0x3818688`) stays 3 (paused), and server `curtime` stays at 1.1 s
+    even after setting the state to 2 by hand, so a second condition holds the server;
+  - nothing reaches the runtime's client-command logger while stuck;
+  - not the cause: the usercmd checks, the string-command guard and all netmessage fixes, the
+    host-frame hook, Northstar.Custom and third-party mods, `sp_not_focus_pause`.
 - The macOS EA app has not been tested with the token helper's LSX client.
 - Not exercised in play: the restricted server-command path, the baseline overflow, client-side
   `net_SetConVar`, the usercmd blocking path, a wrong-password join.

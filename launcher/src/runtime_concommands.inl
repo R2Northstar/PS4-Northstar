@@ -231,6 +231,29 @@ void InstallMapCommandGuard(std::uintptr_t engineBase, std::size_t engineSize) n
     LogFormat("[NorthstarPS4] map command guard installed\n");
 }
 
+// `echo`: the PS4 engine registers it (object engine+0x3e790e0, name
+// engine+0x339dee) with a callback that is a bare `ret` (engine+0xf1290), as
+// the engine's console printing is compiled out. It prints to the console
+// again, as on PC.
+constexpr std::uintptr_t kEchoCommandObjectVa = 0x3e790e0;
+constexpr std::uintptr_t kEchoCommandNameVa = 0x339dee;
+constexpr std::uintptr_t kEchoCommandCallbackVa = 0xf1290;
+
+void EchoCommand(const CCommandView* args) {
+    gameconsole::Write(args->argc > 1 ? CommandArgText(args) : "");
+}
+
+void InstallEchoCommand(std::uintptr_t engineBase, std::size_t engineSize) noexcept {
+    constexpr std::uint8_t callbackBytes[] = {0xc3};
+    auto object = reinterpret_cast<std::uintptr_t*>(engineBase + kEchoCommandObjectVa);
+    if (!ValidateEnginePreimage(engineBase, engineSize, kEchoCommandCallbackVa, callbackBytes, sizeof(callbackBytes)) ||
+        object[0x18 / 8] != engineBase + kEchoCommandNameVa || object[0x40 / 8] != engineBase + kEchoCommandCallbackVa) {
+        LogFormat("[NorthstarPS4] echo command refused: engine profile mismatch\n");
+        return;
+    }
+    object[0x40 / 8] = reinterpret_cast<std::uintptr_t>(&EchoCommand);
+}
+
 // `reload_localization` (engine+0x812e0, a jump into the localize singleton's
 // reload) rebuilds the token table while other threads read it; on PS4 the
 // first call faulted at localize+0x7aed, a hash-chain walk on another thread.
@@ -606,6 +629,7 @@ void RegisterNativeConCommands(std::uintptr_t engineBase, std::size_t engineSize
     }
     g_nativeConCommandsRegistered = true;
     InstallMapCommandGuard(engineBase, engineSize);
+    InstallEchoCommand(engineBase, engineSize);
     InstallReloadLocalizationGuard(engineBase, engineSize);
     InstallHostOptions(engineBase, engineSize);
     InstallConnectUid(engineBase, engineSize);

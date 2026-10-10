@@ -47,6 +47,7 @@ const ScriptPrintHook* FindScriptPrintHook(void* shared) noexcept {
 }
 
 void NoteScriptOutput(const char* label, const char* text) noexcept;  // runtime_script_errors.inl
+namespace gameconsole { void Write(const char* text) noexcept; }  // runtime_game_console.inl
 
 void ScriptPrint(void* vm, const char* format, ...) noexcept {
     if (!format) return;
@@ -64,6 +65,7 @@ void ScriptPrint(void* vm, const char* format, ...) noexcept {
         : nullptr;
     if (length) LogFormat("[NorthstarPS4] [%s script] %s\n", hook ? hook->label : "?", text);
     if (length && hook) NoteScriptOutput(hook->label, text);
+    if (length) gameconsole::Write(text);
     // Preserve whatever the engine had installed, if anything ever is. The
     // original takes varargs, so the already-formatted text is passed through
     // the same "%s" shape the caller used.
