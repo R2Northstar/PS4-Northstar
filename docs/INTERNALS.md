@@ -905,19 +905,17 @@ unrecognised eboot is never touched.
   with `ns_progression 1`, so the items are most likely locked on the account, which PC would
   also reset. Not yet confirmed against the account on PC.
 - A boot occasionally stalls early. The cause is not established.
-- **Campaign New Game stalls on a black screen.** New Game sets the load-screen detente
-  (`set_loading_progress_detente`, the Cooper's Logbook "Press X to continue" screen) before
-  `map sp_training`. After Cross the screen stays black and the pause menu does not draw; the
-  harness still answers. The unmodified game in the same shadPS4 build starts the level, and
-  rc2 shows the same stall, so it is the port, and older than the console work. `map
-  sp_training` without the detente loads and plays. Findings so far:
-  - the client clears the detente flag (`+0x405` of the load-screen parameters at
-    `client+0x1e2d7c8`) and sends `unpause nomsg` (`client+0x3ea22b`);
-  - the server state (`engine+0x3818688`) stays 3 (paused), and server `curtime` stays at 1.1 s
-    even after setting the state to 2 by hand, so a second condition holds the server;
-  - nothing reaches the runtime's client-command logger while stuck;
-  - not the cause: the usercmd checks, the string-command guard and all netmessage fixes, the
-    host-frame hook, Northstar.Custom and third-party mods, `sp_not_focus_pause`.
+- **Campaign New Game black screen with some mods installed.** Campaign > New Game starts the
+  training level with the runtime and every Northstar and port mod enabled (Northstar.Client,
+  .CustomServers, .Custom, .PS4, .DirectConnect, AI.Harness). With the third-party test mods also
+  installed (S2.ResonanceRifle, S2.ClientKillCallback, S2.SpeedometerV2, the Kraber sound pack,
+  the CAR and Volt skins), the screen stayed black after the Cooper's Logbook "Press X to
+  continue" screen, with the server paused (`engine+0x3818688` = 3, `curtime` frozen). Which
+  mod causes it is not yet narrowed down. The load-screen detente: `set_loading_progress_detente`
+  sets `+0x405` of the parameters at `client+0x1e2d7c8`; on Cross the client clears it and sends
+  `unpause nomsg` (`client+0x3ea22b`). Loading `sp_training` with the detente commands sent from
+  the harness instead of New Game goes black even without those mods, so it is not a valid
+  stand-in for New Game.
 - The macOS EA app has not been tested with the token helper's LSX client.
 - Not exercised in play: the restricted server-command path, the baseline overflow, client-side
   `net_SetConVar`, the usercmd blocking path, a wrong-password join.
