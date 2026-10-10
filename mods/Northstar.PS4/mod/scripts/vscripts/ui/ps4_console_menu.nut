@@ -18,8 +18,8 @@ void function PS4ConsoleMenu_Init()
 	foreach ( string name in [ "MainMenu", "LobbyMenu", "InGameMPMenu", "InGameSPMenu", "ControlsMenu" ] )
 	{
 		var menu = GetMenu( name )
-		AddMenuFooterOption( menu, BUTTON_STICK_RIGHT, "%[R_STICK|]% Console", "Console", PS4Console_Type )
-		AddMenuFooterOption( menu, BUTTON_STICK_LEFT, "%[L_STICK|]% Hide Console", "Hide Console", PS4Console_Hide, PS4Console_IsOpen )
+		AddMenuFooterOption( menu, BUTTON_STICK_RIGHT, "%[STICK2|]% Console", "Console", PS4Console_Type )
+		AddMenuFooterOption( menu, BUTTON_STICK_LEFT, "%[STICK1|]% Hide Console", "Hide Console", PS4Console_Hide, PS4Console_IsOpen )
 	}
 }
 
