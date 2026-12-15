@@ -25,7 +25,7 @@ use std::time::Duration;
 
 pub const VANILLA_EBOOT_SHA256: &str = "590956ab2c9251f588348a1c066ed4045ce94ffc87c25faa5872a1f92ec35824";
 pub const PATCHED_EBOOT_SHA256: &str = "5a4b52ff7224cca7bb9f5f25888847d5d2bd1669af1a4f21328927932fbfd502";
-pub const RELEASES_API: &str = "https://api.github.com/repos/taskinoz/PS4-Northstar/releases?per_page=20";
+pub const RELEASES_API: &str = "https://api.github.com/repos/R2Northstar/PS4-Northstar/releases?per_page=20";
 /// Northstar's own release, used for its mods when a PS4 Northstar release has no mods zip.
 pub const NORTHSTAR_ZIP_URL: &str =
     "https://github.com/R2Northstar/Northstar/releases/download/v1.31.15/Northstar.release.v1.31.15.zip";

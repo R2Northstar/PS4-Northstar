@@ -20,7 +20,7 @@ Paths below use two folders:
 
 ## Signing in
 
-PC Northstar signs you in through the EA app. A PS4 has no EA app, so the **NorthstarPS4 Token Helper** on a computer does it for the game. It's on the [releases page](https://github.com/taskinoz/PS4-Northstar/releases):
+PC Northstar signs you in through the EA app. A PS4 has no EA app, so the **NorthstarPS4 Token Helper** on a computer does it for the game. It's on the [releases page](https://github.com/R2Northstar/PS4-Northstar/releases):
 
 | System | Download |
 | --- | --- |

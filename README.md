@@ -23,7 +23,7 @@ Tested in shadPS4 on Windows, and as a GoldHEN plugin on a standard PS4 on firmw
   game it hooks.
 
 Downloads, with notes and known issues for each version, are on the
-[releases page](https://github.com/taskinoz/PS4-Northstar/releases).
+[releases page](https://github.com/R2Northstar/PS4-Northstar/releases).
 
 ## How it works
 
