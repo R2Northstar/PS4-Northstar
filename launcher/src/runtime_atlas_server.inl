@@ -970,6 +970,59 @@ void ApplyStartupConVars() noexcept {
     }
 }
 
+namespace scripterrors {
+bool QueueEngineCommand(const char* text) noexcept;  // runtime_script_errors.inl
+}
+
+// PC queues "exec autoexec_ns_server" when a listen server starts
+// (primedev/engine/hoststate.cpp), so a server mod can set console variables
+// and run commands. The engine's exec only searches the game's own roots
+// (platform, r2, ...), not the mods, so the winning mod's cfg is read here and
+// its text is queued instead; a nested exec inside a server cfg misses the
+// mods for the same reason.
+//
+// Host Options and ns_startup_args.txt are this port's own settings, applied
+// before the cfg; PC's launch arguments win the same way. The engine runs its
+// command buffer on the game thread, so these go back two frames later.
+constexpr std::size_t kMaxServerAutoexecSize = 8192;
+int g_serverAutoexecStage = 0;
+
+bool ReadServerAutoexec(const char* path, std::string& out) noexcept {
+    FILE* file = std::fopen(path, "rb");
+    if (!file) return false;
+    char chunk[1024];
+    std::size_t count = 0;
+    while ((count = std::fread(chunk, 1, sizeof(chunk), file)) > 0) {
+        out.append(chunk, count);
+        if (out.size() > kMaxServerAutoexecSize) break;
+    }
+    std::fclose(file);
+    return !out.empty() && out.size() <= kMaxServerAutoexecSize;
+}
+
+void RunServerAutoexecStep() noexcept {
+    if (g_serverAutoexecStage >= 3) return;
+    if (!g_fsHookInstalled || CurrentModOverlay() == nullptr) return;
+    if (g_serverAutoexecStage == 0) {
+        char path[768];
+        std::string text;
+        if (ResolveModFile("cfg/autoexec_ns_server.cfg", path, sizeof(path)) && ReadServerAutoexec(path, text)) {
+            if (!scripterrors::QueueEngineCommand(text.c_str())) {
+                LogFormat("[NorthstarPS4] mod server autoexec not queued: command buffer unavailable\n");
+                g_serverAutoexecStage = 3;
+                return;
+            }
+            LogFormat("[NorthstarPS4] mod server autoexec queued: %s (%zu bytes)\n", path, text.size());
+        }
+        g_serverAutoexecStage = 1;
+        return;
+    }
+    if (++g_serverAutoexecStage < 3) return;
+    LoadHostOptions();
+    ApplyStartupConVars();
+    LogFormat("[NorthstarPS4] host options and startup arguments reapplied after the mod server autoexec\n");
+}
+
 void InstallNetMessageFixes(std::uintptr_t engineBase, std::size_t engineSize) noexcept;  // runtime_netmessage_fixes.inl
 
 void InstallAtlasServer(std::uintptr_t engineBase, std::size_t engineSize) noexcept {
@@ -1007,13 +1060,13 @@ void InstallAtlasServer(std::uintptr_t engineBase, std::size_t engineSize) noexc
     InstallDisconnectWrite(engineBase, engineSize);
     // PC runs Northstar.CustomServers' cfg/autoexec_ns_server.cfg whenever a
     // server starts a game (hoststate.cpp, listen servers included), and it sets
-    // `everything_unlocked 1`. This port does not run that file, so a PS4 host
-    // validated loadouts against real unlocks: a player's redline_sight failed
+    // `everything_unlocked 1`. Without it a PS4 host validated loadouts against
+    // real unlocks: a player's redline_sight failed
     // FailsItemLockedValidationCheck, sh_loadouts.nut reset it and kicked them
     // with "Resetting invalid loadout", and the reset was written to their
-    // account. The file's other engine values already match on PS4 (tick
-    // interval, update rate, snapshots), so this one is set the same way, before
-    // the startup arguments, which can still override it.
+    // account. RunServerAutoexecStep queues that cfg once the mod overlay is up;
+    // this sets the value at startup as well, so it holds before then and if
+    // the cfg is missing. The startup arguments can still override it.
     if (void* unlocked = g_modConVarFindVar ? g_modConVarFindVar(g_modConVarCvar, "everything_unlocked") : nullptr) {
         if (SetConVarString(unlocked, "1"))
             LogFormat("[NorthstarPS4] everything_unlocked 1 (Northstar's autoexec_ns_server.cfg)\n");
