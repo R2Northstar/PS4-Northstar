@@ -1,7 +1,7 @@
 {
   "name": "northstarps4-token-helper",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "scripts": {
     "tauri": "tauri",

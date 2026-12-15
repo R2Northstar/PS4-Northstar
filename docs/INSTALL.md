@@ -36,7 +36,7 @@ knows who you are.
 A PS4 has no EA app, so the **NorthstarPS4 Token Helper** signs the game in to Northstar from a
 computer, and keeps it signed in. In shadPS4 it also installs and updates PS4 Northstar.
 
-**Download** it from the [releases page](https://github.com/taskinoz/PS4-Northstar/releases):
+**Download** it from the [releases page](https://github.com/R2Northstar/PS4-Northstar/releases):
 
 | System | File |
 | --- | --- |
@@ -196,7 +196,7 @@ starts, and the mods live in the console's storage.
     Connection Status**.
 - The [game](#the-game), installed normally from the disc or PlayStation Store and updated to
   1.13.
-- From the [releases page](https://github.com/taskinoz/PS4-Northstar/releases), a release after
+- From the [releases page](https://github.com/R2Northstar/PS4-Northstar/releases), a release after
   v1.0.0-rc1:
   - `northstar_ps4.prx`;
   - `northstar-mods-<Northstar version>.zip` (for example `northstar-mods-1.31.15.zip`),
@@ -309,5 +309,5 @@ game signs in again by itself.
 - Compressed or patch RPaks.
 - Crowded, heavily modded servers can run a 6 GB graphics card out of memory in shadPS4.
 
-The [release notes](https://github.com/taskinoz/PS4-Northstar/releases) list the known issues
+The [release notes](https://github.com/R2Northstar/PS4-Northstar/releases) list the known issues
 for each version.
