@@ -205,15 +205,29 @@ int main(int argc, char** argv) {
         assert(IsSupportedPs4TextureRpak(platforms));
         datatablePak[6] = 1;
         assert(!InspectRpakTexturePlatforms(datatablePak.data(), datatablePak.size(), platforms));
+        // A shader whose CPU data (page 0, offset 0) points at a DXBC blob
+        // (page 0, offset 0x10): PC bytecode, refused.
         std::memcpy(datatablePak.data() + assetHeader + 68, "shdr", 4);
         datatablePak[6] = 0;
+        datatablePak[textureHeader + 4] = 0x10;
+        std::memcpy(datatablePak.data() + textureHeader + 0x10, "DXBC", 4);
         assert(InspectRpakTexturePlatforms(datatablePak.data(), datatablePak.size(), platforms));
         assert(platforms.shaders == 1 && !IsSupportedPs4TextureRpak(platforms));
-        // A TF1 map port's patch pak: PS4 textures and materials beside PC
-        // shader sets. The shaders would abort materialsystem_ps4.
-        std::memcpy(datatablePak.data() + assetHeader + 68, "shds", 4);
+        // The PS4's own compiled shaders (a converter can copy them in) load.
+        std::memcpy(datatablePak.data() + textureHeader + 0x10, "\0\x04\x33\x73", 4);
+        assert(InspectRpakTexturePlatforms(datatablePak.data(), datatablePak.size(), platforms));
+        assert(platforms.shaders == 0);
+        // A pointer past the page counts as PC: nothing proves it is not.
+        datatablePak[textureHeader + 4] = 0x40;
         assert(InspectRpakTexturePlatforms(datatablePak.data(), datatablePak.size(), platforms));
         assert(platforms.shaders == 1);
+        // Shader sets hold no bytecode and are not counted.
+        std::memcpy(datatablePak.data() + assetHeader + 68, "shds", 4);
+        assert(InspectRpakTexturePlatforms(datatablePak.data(), datatablePak.size(), platforms));
+        assert(platforms.shaders == 0);
+        // A TF1 map port's patch pak: PS4 textures and materials beside PC
+        // shaders. The shaders would abort materialsystem_ps4.
+        platforms.shaders = 1;
         platforms.textures = platforms.ps4 = platforms.materials = 1;
         assert(!IsSupportedPs4TextureRpak(platforms));
         platforms.shaders = 0;

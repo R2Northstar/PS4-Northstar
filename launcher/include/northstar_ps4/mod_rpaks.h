@@ -263,19 +263,21 @@ struct RpakTexturePlatforms {
     std::size_t other = 0;
     std::size_t materials = 0;   // 'matl' assets
     std::size_t datatables = 0;  // 'dtbl' assets
-    std::size_t shaders = 0;     // 'shdr' and 'shds' assets
+    std::size_t shaders = 0;     // 'shdr' assets holding PC (DXBC) bytecode
 };
 
-// A shader or shader set holds PC (DXBC) bytecode the PS4's GPU cannot run;
-// materialsystem_ps4 fails parsing it ("shaderBinarySize ... is not
-// sufficient") and the game aborts. TF1 map ports ship them in their patch
-// paks.
+// A shader ('shdr') holds compiled bytecode; a shader set ('shds') names a
+// vertex and a pixel shader. PC bytecode is DXBC, which the PS4's GPU cannot
+// run: materialsystem_ps4 fails parsing it ("shaderBinarySize ... is not
+// sufficient") and the game aborts. TF1 map ports ship PC shaders in their
+// patch paks. A pak whose shaders hold the PS4 game's own compiled bytecode
+// (copied in for the same uber-shader variant) loads and renders.
+constexpr std::uint32_t kRpakShaderType = static_cast<std::uint32_t>('s') | (static_cast<std::uint32_t>('h') << 8) |
+    (static_cast<std::uint32_t>('d') << 16) | (static_cast<std::uint32_t>('r') << 24);
 inline bool IsRpakShaderType(std::uint32_t type) {
-    constexpr std::uint32_t kShader = static_cast<std::uint32_t>('s') | (static_cast<std::uint32_t>('h') << 8) |
-        (static_cast<std::uint32_t>('d') << 16) | (static_cast<std::uint32_t>('r') << 24);
     constexpr std::uint32_t kShaderSet = static_cast<std::uint32_t>('s') | (static_cast<std::uint32_t>('h') << 8) |
         (static_cast<std::uint32_t>('d') << 16) | (static_cast<std::uint32_t>('s') << 24);
-    return type == kShader || type == kShaderSet;
+    return type == kRpakShaderType || type == kShaderSet;
 }
 
 // Loadable on PS4: every texture is in the PS4 layout, and there is at least
@@ -283,8 +285,8 @@ inline bool IsRpakShaderType(std::uint32_t type) {
 // skin's materials beside a "_preload" pak holding its textures); materials
 // need no conversion (Northstar.Custom's render on PS4). Datatables (dtbl v0)
 // have the same 0x20-byte header and column layout in the PS4 game's own
-// common.rpak. Shaders are refused (IsRpakShaderType); other asset types are
-// not checked here, as before.
+// common.rpak. Shaders with PC (DXBC) bytecode are refused; other asset
+// types are not checked here, as before.
 inline bool IsSupportedPs4TextureRpak(const RpakTexturePlatforms& platforms) {
     return (platforms.textures != 0 || platforms.materials != 0 || platforms.datatables != 0) &&
         platforms.ps4 == platforms.textures && platforms.pc == 0 && platforms.other == 0 &&
@@ -392,7 +394,24 @@ inline bool InspectRpakTexturePlatformsWith(Read&& read, std::size_t size, RpakT
         const std::uint32_t type = RpakReadU32(data + asset + 68);
         if (type == kMaterialType) ++result.materials;
         if (type == kDatatableType) ++result.datatables;
-        if (IsRpakShaderType(type)) ++result.shaders;
+        if (type == kRpakShaderType) {
+            // A shader's CPU data starts with a page pointer to its first
+            // bytecode blob. PC blobs are DXBC; the PS4's are not.
+            const std::size_t cpuPage = RpakReadU32(data + asset + 24);
+            const std::size_t cpuOffset = RpakReadU32(data + asset + 28);
+            std::uint8_t pointer[8];
+            std::uint8_t magic[4] = {};
+            bool dxbc = true;
+            if (cpuPage < pageCount && cpuOffset <= RpakReadU32(data + pagesOffset + cpuPage * kPageSize + 8) &&
+                read(pageOffsets[cpuPage] + cpuOffset, pointer, sizeof(pointer))) {
+                const std::size_t blobPage = RpakReadU32(pointer);
+                const std::size_t blobOffset = RpakReadU32(pointer + 4);
+                if (blobPage < pageCount && blobOffset < RpakReadU32(data + pagesOffset + blobPage * kPageSize + 8) &&
+                    read(pageOffsets[blobPage] + blobOffset, magic, sizeof(magic)))
+                    dxbc = std::memcmp(magic, "DXBC", 4) == 0;
+            }
+            if (dxbc) ++result.shaders;
+        }
         if (type != kTextureType) continue;
         const std::size_t page = RpakReadU32(data + asset + 16);
         const std::size_t offset = RpakReadU32(data + asset + 20);
