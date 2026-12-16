@@ -108,9 +108,10 @@ Thunderstore publishes no checksum for its downloads, so the helper checks each 
 
 **Doesn't work yet:**
 - compressed or patch RPaks (no current tool makes them);
+- RPaks with shaders: their PC shaders can't run on the PS4's GPU, so the game refuses those paks. Maps ported from Titanfall 1 (such as TF1 Swampland) ship them and don't load;
 - plugins (Windows DLLs).
 
-Other tested mods include Rwyn's Kraber reload sound pack, S2.SpeedometerV2 (a HUD with Mod Settings), the `bobthebob.mp_box` custom map and Moblin.Archon's particles.
+Other tested mods include Rwyn's Kraber reload sound pack, S2.SpeedometerV2 (a HUD with Mod Settings), the `bobthebob.mp_box` and taskinoz Minecraft Glitch custom maps, and Moblin.Archon's particles.
 
 **Downloaded mods.** Joining a server downloads the mods it needs when they're on Northstar's [verified list](https://github.com/R2Northstar/VerifiedMods) and `allow_mod_auto_download` is on, as on PC. They're checked against the list, saved under `runtime/remote/mods` in the data folder, and switched on only for servers that need them.
 

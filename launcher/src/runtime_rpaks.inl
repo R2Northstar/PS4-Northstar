@@ -61,6 +61,35 @@ void* g_rpakAllocator = nullptr;
 bool g_modRpakHookReady = false;
 std::uintptr_t g_rtechBase = 0;
 
+// The engine reaches the loader a third way. rtech_game's only export
+// (`+0xe500`) fills an interface table for the engine, and slot `+0x18` is the
+// loader itself (`lea rcx, [rip-0x6e3b]` at `+0xe524`, stored at `+0xe542`).
+// The engine keeps the table's address at `+0x3dfd08`, and its map pak loader
+// calls through it: `<map>.rpak` at `+0x121590` and, when
+// `paks\PS4\<map>_patch.rpak` exists, `<map>_patch.rpak` at `+0x121602`. The
+// handles go to `+0x3e7bd0` and `+0x3e7bd4`, which the same function resets to
+// -1 and unloads at the next map load. Neither call passes the two patched call
+// sites, so custom maps' Aliases and patch paks never reached the hook, and
+// their worlds drew without textures.
+//
+// The engine's loadscreen request at `+0x121164` uses slot `+0x20`, the
+// wrapper, so it already reached the hook. Slot `+0x18` is data the export
+// wrote, so it is repointed at the hook rather than patching code; the table is
+// filled after the hook installs (see HookEnginePakInterface).
+//
+// PC loads `<map>_patch.rpak` unconditionally. The engine's existence check
+// here only sees the game's own folder, so the hook loads a mod's patch pak
+// itself after the map pak and stores the handle where the engine would have.
+constexpr std::uintptr_t kEnginePakInterfacePointerVa = 0x3dfd08;
+constexpr std::size_t kPakInterfaceLoadSlot = 0x18;
+constexpr std::size_t kPakInterfaceWrapperSlot = 0x20;
+constexpr std::uintptr_t kRtechLoadPakWrapperVa = 0x78b0;
+constexpr std::uintptr_t kEngineMapPakCallVa = 0x121590;
+constexpr std::uintptr_t kEngineMapPakReturnVa = 0x121594;
+constexpr std::uintptr_t kEngineMapPatchHandleVa = 0x3e7bd4;
+std::uintptr_t g_rpakEngineBase = 0;
+bool g_enginePakInterfaceRefused = false;
+
 struct RuntimeModRpak {
     std::string request;  // what LoadPakAsync is given
     std::string pak;      // file name, for logs
@@ -171,6 +200,11 @@ void DiscoverModRpaks() {
             } else {
                 LogFormat("[NorthstarPS4] mod rpak refused, unsupported archive: %s\n",
                     name.c_str());
+                continue;
+            }
+            if (platforms.shaders) {
+                LogFormat("[NorthstarPS4] mod rpak refused, PC shaders the PS4 cannot run: %s shaders=%zu\n",
+                    name.c_str(), platforms.shaders);
                 continue;
             }
             if (!IsSupportedPs4TextureRpak(platforms)) {
@@ -296,6 +330,8 @@ bool VanillaHasPak(const std::string& name) noexcept {
     return true;
 }
 
+void LoadModMapPatchPak(const char* mapPak, void* allocator) noexcept;
+
 // Every mod pak is loaded here, on the thread making the engine's own request
 // and after that request returns, as PC loads its Postload paks. The pak
 // system is not safe to drive from another thread while its own threads run:
@@ -316,7 +352,59 @@ std::int32_t ModLoadPakAsync(const char* path, void* allocator, std::int32_t fla
     const std::int32_t result = g_originalLoadPak(request, allocator, flags);
     LoadModRpaks(request, allocator);
     if (ModRpaksPending()) LoadOverdueModRpaks(allocator);
+    if (path && g_rpakEngineBase &&
+        reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)) ==
+            g_rpakEngineBase + kEngineMapPakReturnVa) {
+        LoadModMapPatchPak(path, allocator);
+    }
     return result;
+}
+
+// The engine's map pak loader asked for `<map>.rpak`. When a mod, and not the
+// game, has `<map>_patch.rpak`, load it as PC does; the engine's own check for
+// the file looks only in the game's folder and will skip it.
+void LoadModMapPatchPak(const char* mapPak, void* allocator) noexcept {
+    const std::string map = mapPak;
+    constexpr const char kSuffix[] = ".rpak";
+    if (map.size() <= sizeof(kSuffix) - 1 ||
+        map.compare(map.size() - (sizeof(kSuffix) - 1), std::string::npos, kSuffix) != 0) {
+        return;
+    }
+    const std::string patch = map.substr(0, map.size() - (sizeof(kSuffix) - 1)) + "_patch.rpak";
+    if (VanillaHasPak(patch)) return;  // the engine loads it itself
+    const std::string resolved = ResolveRpakRequest(patch, g_rpakAliases, g_modPaksByName, VanillaHasPak);
+    if (resolved == patch) return;  // no mod has one either
+    auto* const slot = reinterpret_cast<std::int32_t*>(g_rpakEngineBase + kEngineMapPatchHandleVa);
+    if (*slot != kInvalidPakHandle) {
+        LogFormat("[NorthstarPS4] map patch pak skipped, engine slot in use: %s\n", patch.c_str());
+        return;
+    }
+    const std::int32_t handle = g_originalLoadPak(resolved.c_str(), allocator, kModRpakFlags);
+    *slot = handle;
+    LogFormat("[NorthstarPS4] map patch pak load: %s -> %s handle=%d\n", patch.c_str(), resolved.c_str(), handle);
+}
+
+// Repoints the engine's pak interface slot at the hook. The engine's pointer
+// to the table is set when the hook installs, but rtech fills the table later,
+// so this runs from installation and then every host frame: a check of two
+// slots until the table is filled, and again if rtech ever refills it. Slot
+// `+0x20` holding the wrapper (`+0x78b0`) says the table is rtech's.
+void HookEnginePakInterface() noexcept {
+    if (g_enginePakInterfaceRefused || !g_modRpakHookReady || !g_rpakEngineBase) return;
+    auto* const table = *reinterpret_cast<std::uintptr_t* volatile*>(g_rpakEngineBase + kEnginePakInterfacePointerVa);
+    if (!table) return;
+    volatile std::uintptr_t* const slots = table;
+    if (slots[kPakInterfaceWrapperSlot / 8] != g_rtechBase + kRtechLoadPakWrapperVa) return;  // not filled yet
+    const auto hook = reinterpret_cast<std::uintptr_t>(&ModLoadPakAsync);
+    const std::uintptr_t current = slots[kPakInterfaceLoadSlot / 8];
+    if (current == hook) return;
+    if (current != g_rtechBase + kRtechLoadPakVa) {
+        g_enginePakInterfaceRefused = true;
+        LogFormat("[NorthstarPS4] engine pak interface refused: load slot is not rtech's loader\n");
+        return;
+    }
+    slots[kPakInterfaceLoadSlot / 8] = hook;
+    LogFormat("[NorthstarPS4] engine pak interface hooked\n");
 }
 
 // Rewrites one `call rel32` to reach `target` instead. Same shape as the
@@ -346,7 +434,7 @@ bool PatchRpakCallSite(std::uintptr_t base, std::size_t span, std::uintptr_t va,
     return protection == 0;
 }
 
-void InstallModRpakHook(OrbisKernelModule rtechHandle) noexcept {
+void InstallModRpakHook(OrbisKernelModule rtechHandle, std::uintptr_t engineBase, std::size_t engineSize) noexcept {
     if (!kModRpakLoadingEnabled) return;
     OrbisKernelModuleInfo info{};
     info.size = sizeof(info);
@@ -366,7 +454,8 @@ void InstallModRpakHook(OrbisKernelModule rtechHandle) noexcept {
         return;
     }
     DiscoverModRpaks();
-    if (g_modRpaks.empty()) {
+    // Map mods often carry only Aliases and paks loaded on request.
+    if (g_modRpaks.empty() && g_rpakAliases.empty() && g_modPaksByName.empty()) {
         LogFormat("[NorthstarPS4] mod rpak hook skipped: no mod rpaks to load\n");
         return;
     }
@@ -397,4 +486,12 @@ void InstallModRpakHook(OrbisKernelModule rtechHandle) noexcept {
     g_rtechBase = base;
     g_modRpakHookReady = true;
     LogFormat("[NorthstarPS4] mod rpak hook installed sites=%d paks=%zu\n", patched, g_modRpaks.size());
+    // `call [r14+0x18]` (41 ff 56 18), then the handle store's lea.
+    constexpr std::uint8_t mapCallPreimage[] = {0x41, 0xff, 0x56, 0x18, 0x48, 0x8d, 0x9d, 0xd0, 0xfe, 0xff, 0xff};
+    if (ValidateEnginePreimage(engineBase, engineSize, kEngineMapPakCallVa, mapCallPreimage, sizeof(mapCallPreimage))) {
+        g_rpakEngineBase = engineBase;
+        HookEnginePakInterface();
+    } else {
+        LogFormat("[NorthstarPS4] engine pak interface refused: map loader preimage mismatch\n");
+    }
 }

@@ -397,6 +397,15 @@ highest-priority mod wins) and on-request paks (a mod pak loaded when the game a
 name it does not have, checked against `/app0/r2/paks/PS4/`) follow PC's `LoadPakAsync` hook
 (`ResolveRpakRequest`). The legacy `"<pak>": "<map regex>"` form is not supported.
 
+**Map paks.** The engine's map loader (`engine+0x121500`) doesn't reach the two patched call
+sites: it calls the loader through slot `+0x18` of rtech's interface table (filled by rtech's
+export, pointed to by `engine+0x3dfd08`). The runtime repoints that slot at the hook once rtech
+has filled the table, so map paks get Aliases and Postload rules too. The engine requests
+`<map>_patch.rpak` only when `paks\PS4\` has it; PC always does, so when the request comes
+from the map loader and a mod has the patch pak, the hook loads it and stores the handle in
+`engine+0x3e7bd4`, where the engine unloads it at the next map. Paks with `shdr`/`shds`
+assets are refused: PC shader bytecode aborts `materialsystem_ps4`.
+
 **STARPaks.** A v7 header lists its streamed files (NUL-separated, offset `0x58`, length
 `0x38`). Discovery validates them (no absolute or `..` paths) and redirects a stream open to
 `<mod>/paks/<path>` only when the mod ships that file; a mod pak may also stream from the game's
