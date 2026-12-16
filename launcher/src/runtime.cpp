@@ -1992,7 +1992,7 @@ void* ModuleTracker(void*) noexcept {
     }
     // After the filesystem overlay, so mod discovery has already run.
     if (rtechHandle != static_cast<OrbisKernelModule>(-1)) {
-        InstallModRpakHook(rtechHandle);
+        InstallModRpakHook(rtechHandle, engineBase, engineSize);
     } else {
         LogFormat("[NorthstarPS4] mod rpak hook skipped: rtech_game handle unavailable\n");
     }
