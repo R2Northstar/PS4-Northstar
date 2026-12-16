@@ -4,7 +4,8 @@
 //! A Northstar package is a zip with a manifest.json and its mods under
 //! `mods/<folder>/`, each folder with a mod.json. Installing one puts those
 //! folders in R2Northstar/mods, with the packages it depends on (Northstar
-//! itself excepted), converts their PC RPaks for the PS4 (rpak.rs), and
+//! itself excepted), converts their PC RPaks for the PS4 (rpak.rs) and their
+//! water materials (water.rs), and
 //! records what it installed in R2Northstar/thunderstore-mods.json, so an
 //! update or removal touches only those folders.
 //!
@@ -13,7 +14,8 @@
 //! mod's folder are skipped, as with PS4 Northstar's own release zips.
 
 use crate::install::{agent, download, extract, megabytes, write_atomically};
-use crate::rpak;
+use crate::rpak::{self, Ps4Shaders};
+use crate::water;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -220,6 +222,7 @@ pub fn install(
     packages: &[Package],
     full_name: &str,
     mods: &Path,
+    ps4_shaders: &mut Ps4Shaders,
     progress: &dyn Fn(String),
 ) -> Result<String, String> {
     // The package, then its dependencies, each once.
@@ -243,7 +246,7 @@ pub fn install(
     let work = std::env::temp_dir().join(format!("ps4-northstar-thunderstore-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    let result = install_all(&order, full_name, mods, &work, progress);
+    let result = install_all(&order, full_name, mods, &work, ps4_shaders, progress);
     let _ = fs::remove_dir_all(&work);
     let mut notes = result?;
     if !missing.is_empty() {
@@ -257,6 +260,7 @@ fn install_all(
     requested: &str,
     mods: &Path,
     work: &Path,
+    ps4_shaders: &mut Ps4Shaders,
     progress: &dyn Fn(String),
 ) -> Result<Vec<String>, String> {
     let mut record = read_record(mods);
@@ -302,13 +306,30 @@ fn install_all(
         for (prefix, folder) in &found.mods {
             let n = extract(&zip, prefix, &mods.join(folder))?;
             progress(format!("Installed {folder} ({n} files)."));
-            let report = rpak::convert_mod(&mods.join(folder))?;
+            let report = rpak::convert_mod(&mods.join(folder), ps4_shaders)?;
+            if !report.shaders.is_empty() {
+                progress(format!("Gave {}'s map shaders the PS4 game's own: {}.", folder, report.shaders.join(", ")));
+            }
             if !report.converted.is_empty() {
                 progress(format!("Converted {} for the PS4: {}.", folder, report.converted.join(", ")));
             }
             for (pak, reason) in &report.skipped {
                 progress(format!("Couldn't convert {pak} in {folder} ({reason}); the game won't load it."));
-                notes.push(format!("{folder}'s {pak} couldn't be converted for the PS4, so its textures won't load."));
+                notes.push(if reason.starts_with("its PC shaders") {
+                    format!(
+                        "{folder}'s {pak} has PC shaders the PS4 can't run, and they couldn't be swapped for the PS4 game's, so the map won't load. Choose the PS4 game files and install it again."
+                    )
+                } else {
+                    format!("{folder}'s {pak} couldn't be converted for the PS4, so its textures won't load.")
+                });
+            }
+            let water = water::override_water(&mods.join(folder))?;
+            if !water.is_empty() {
+                progress(format!(
+                    "Gave {folder}'s water a shader the PS4 has ({} material{}).",
+                    water.len(),
+                    if water.len() == 1 { "" } else { "s" }
+                ));
             }
             folders.push(folder.clone());
         }

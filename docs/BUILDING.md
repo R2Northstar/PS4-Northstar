@@ -197,6 +197,16 @@ converter, `launcher/include/northstar_ps4/rpak_texture_converter.h`, compiled i
 mod's PC paks, and the same converted by the script) check that, and `NS_TEST_THUNDERSTORE=1`
 installs two mods from the real site.
 
+Map paks with PC shaders get the PS4 game's own (`rpak_shader_transplant.h`, see
+[INTERNALS.md](INTERNALS.md)). That reads the PS4 game's compressed paks with LegionPlus's
+RTech decompressor, `src-tauri/native/rtech_decompress.cpp`, which is GPL-3: a helper built
+with it is distributed under the GPL-3, with `THIRD_PARTY_NOTICES.md` and the licence beside
+it (`Build-TokenHelper.ps1` and the workflow copy both). `tests/rpak_shader_transplant.cpp`
+checks the transplant on synthetic paks; `cargo test` with `NS_TEST_PS4_MAP` (a map mod with
+PC shaders, such as TF1 Swampland, which is copied, not changed) and `NS_TEST_PS4_GAME` (the
+PS4 game folder) converts a real one, and `NS_TEST_PS4_MAP_OUT` keeps the result to try in the
+game.
+
 ## Releases
 
 1. Build the runtime in `dist\northstar-ps4` and test it (host tests, engine profile, a boot

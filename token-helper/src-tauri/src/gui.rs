@@ -5,11 +5,12 @@
 
 use crate::install::{self, FolderInfo, Sources};
 use crate::options::{HelperState, Options, VERSION};
+use crate::rpak;
 use crate::service::{is_address, ConsoleStatus, Event, Identity, Service};
 use crate::thunderstore::{self, Package};
 use serde::Serialize;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 #[derive(Clone, Default, Serialize)]
@@ -84,6 +85,8 @@ pub struct ModsView {
     pub busy: bool,
     pub working_on: String, // the package being installed or removed
     pub result: Message,
+    /// The PS4 game files, for maps with PC shaders, or "" until they're needed.
+    pub ps4_files: String,
 }
 
 #[derive(Serialize)]
@@ -111,6 +114,12 @@ pub struct Ui {
     catalog: Mutex<Option<Arc<Vec<Package>>>>,
     mods: Mutex<ModsView>,
     mods_log: Mutex<(u64, Vec<Event>)>,
+    /// For the folder picker during an install.
+    app: OnceLock<tauri::AppHandle>,
+    /// Where the PS4 shader index is kept (beside token-helper.json).
+    data_dir: PathBuf,
+    /// The PS4 game's paks folder and shader index, once read this session.
+    ps4_shaders: Mutex<Option<(PathBuf, String)>>,
 }
 
 fn message(text: impl Into<String>, kind: &str) -> Message {
@@ -142,6 +151,7 @@ impl Ui {
         let mods = ModsView {
             target: if state.mods_folder.is_empty() { "game".into() } else { "folder".into() },
             folder: state.mods_folder.clone(),
+            ps4_files: state.ps4_files.clone(),
             ..ModsView::default()
         };
         Ok(Arc::new(Ui {
@@ -156,6 +166,9 @@ impl Ui {
             catalog: Mutex::new(None),
             mods: Mutex::new(mods),
             mods_log: Mutex::new((0, Vec::new())),
+            app: OnceLock::new(),
+            data_dir: o.key_file.parent().map(Path::to_path_buf).unwrap_or_default(),
+            ps4_shaders: Mutex::new(None),
         }))
     }
 
@@ -435,7 +448,10 @@ impl Ui {
             let catalog = self.catalog()?;
             self.update_mods(|v| v.result = message(format!("Installing {full_name}..."), ""));
             let ui = Arc::clone(self);
-            let text = thunderstore::install(&catalog, &full_name, &dir, &move |line| ui.mods_note(&line))?;
+            let shaders_ui = Arc::clone(self);
+            let mut ps4_shaders = move || shaders_ui.ps4_shaders();
+            let text =
+                thunderstore::install(&catalog, &full_name, &dir, &mut ps4_shaders, &move |line| ui.mods_note(&line))?;
             Ok(format!("{text} Restart the game to load it."))
         })();
         self.end_mods(outcome);
@@ -451,6 +467,67 @@ impl Ui {
             thunderstore::remove(&full_name, &dir, &move |line| ui.mods_note(&line))
         })();
         self.end_mods(outcome);
+    }
+
+    /// Remembers the PS4 game files, if `folder` holds them.
+    fn set_ps4_files(&self, folder: &Path) -> Result<PathBuf, String> {
+        let paks = rpak::ps4_paks_dir(folder).ok_or_else(|| {
+            format!(
+                "{} doesn't have the PS4 game's paks. Choose the PS4 Titanfall 2 game folder: the one with r2\\paks\\PS4 in it.",
+                folder.display()
+            )
+        })?;
+        let text = folder.display().to_string();
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.ps4_files != text {
+                state.ps4_files = text.clone();
+                let _ = state.save();
+            }
+        }
+        let mut cached = self.ps4_shaders.lock().unwrap();
+        if cached.as_ref().is_some_and(|(dir, _)| *dir != paks) {
+            *cached = None;
+        }
+        drop(cached);
+        self.update_mods(|v| v.ps4_files = text);
+        Ok(paks)
+    }
+
+    fn pick_ps4_files(&self) -> Option<PathBuf> {
+        use tauri_plugin_dialog::DialogExt;
+        let app = self.app.get()?;
+        app.dialog()
+            .file()
+            .set_title("Choose your PS4 Titanfall 2 game files (the folder with r2\\paks\\PS4 in it)")
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+    }
+
+    /// The PS4 game's paks and shader index, for a mod with PC shaders: from
+    /// the folder chosen before, else the Install tab's game folder (shadPS4's
+    /// copy of the game has them), else the player is asked. The folder is
+    /// remembered once it is found.
+    fn ps4_shaders(&self) -> Result<(PathBuf, String), String> {
+        if let Some(cached) = self.ps4_shaders.lock().unwrap().clone() {
+            return Ok(cached);
+        }
+        let saved = self.state.lock().unwrap().ps4_files.clone();
+        let game = self.install.lock().unwrap().folder.clone();
+        let found = [saved, game].into_iter().filter(|f| !f.is_empty()).map(PathBuf::from).find(|f| rpak::ps4_paks_dir(f).is_some());
+        let folder = match found {
+            Some(folder) => folder,
+            None => {
+                self.mods_note("This mod has map shaders made for PC. Choose your PS4 game files, so they can be swapped for the PS4 game's own.");
+                self.update_mods(|v| v.result = message("Choose your PS4 Titanfall 2 game files (the folder with r2\\paks\\PS4 in it)...", ""));
+                self.pick_ps4_files().ok_or_else(|| "no PS4 game files were chosen".to_string())?
+            }
+        };
+        let paks = self.set_ps4_files(&folder)?;
+        let cache = self.data_dir.join("ps4-shader-index.txt");
+        let index = rpak::shader_index(&paks, &cache, &|line| self.mods_note(&line))?;
+        *self.ps4_shaders.lock().unwrap() = Some((paks.clone(), index.clone()));
+        Ok((paks, index))
     }
 
     /// Mods go in the game folder ("game"), or in the PS4 folder ("folder"):
@@ -697,6 +774,25 @@ async fn choose_mods_folder(app: tauri::AppHandle, ui: tauri::State<'_, Arc<Ui>>
     Ok(())
 }
 
+/// Picks the PS4 game files, for maps whose shaders are made for PC.
+#[tauri::command]
+async fn choose_ps4_files(ui: tauri::State<'_, Arc<Ui>>) -> Result<(), String> {
+    let ui = Arc::clone(&ui);
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(folder) = ui.pick_ps4_files() {
+            let outcome = ui.set_ps4_files(&folder);
+            ui.update_mods(|v| {
+                v.result = match outcome {
+                    Ok(_) => message("Saved. Maps with PC shaders get the PS4 game's own from there.", "ok"),
+                    Err(error) => message(error, "error"),
+                }
+            });
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Opens the system folder picker. Async, so the window's thread isn't blocked while it's open.
 #[tauri::command]
 async fn choose_game_folder(app: tauri::AppHandle, ui: tauri::State<'_, Arc<Ui>>) -> Result<(), String> {
@@ -772,8 +868,13 @@ pub fn run(o: &Options) -> i32 {
         checker.refresh_install(true);
         checker.refresh_mods();
     });
+    let for_setup = Arc::clone(&ui);
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let _ = for_setup.app.set(app.handle().clone());
+            Ok(())
+        })
         .manage(Arc::clone(&ui))
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -788,7 +889,8 @@ pub fn run(o: &Options) -> i32 {
             install_mod,
             remove_mod,
             set_mods_target,
-            choose_mods_folder
+            choose_mods_folder,
+            choose_ps4_files
         ])
         .run(tauri::generate_context!());
     ui.service.stop();

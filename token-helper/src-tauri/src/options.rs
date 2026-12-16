@@ -242,7 +242,7 @@ pub fn split_target(text: &str) -> (String, String) {
     (parts.first().copied().unwrap_or_default().into(), parts.get(1).copied().unwrap_or_default().into())
 }
 
-/// The pairing key and the console signed in last time, in token-helper.json
+/// The pairing key, the console signed in last time and the folders chosen, in token-helper.json
 /// (%APPDATA%\NorthstarPS4 on Windows): {"key": "<32 hex>", "console": "<address>" or null}.
 pub struct HelperState {
     pub key: String,
@@ -250,6 +250,8 @@ pub struct HelperState {
     pub game_folder: String,
     /// Where the Mods tab puts mods for a PS4 (to upload over FTP); empty for the game folder.
     pub mods_folder: String,
+    /// The PS4 game files (the folder with r2/paks/PS4), for maps with PC shaders.
+    pub ps4_files: String,
     path: PathBuf,
 }
 
@@ -261,6 +263,7 @@ impl HelperState {
             console: String::new(),
             game_folder: String::new(),
             mods_folder: String::new(),
+            ps4_files: String::new(),
             path: path.to_path_buf(),
         };
         if let Ok(text) = fs::read_to_string(path) {
@@ -277,6 +280,9 @@ impl HelperState {
                 if let Some(folder) = saved["modsFolder"].as_str() {
                     state.mods_folder = folder.into();
                 }
+                if let Some(folder) = saved["ps4GameFiles"].as_str() {
+                    state.ps4_files = folder.into();
+                }
             }
         }
         if state.key.is_empty() {
@@ -292,9 +298,14 @@ impl HelperState {
         let console = if self.console.is_empty() { Value::Null } else { json!(self.console) };
         let game_folder = if self.game_folder.is_empty() { Value::Null } else { json!(self.game_folder) };
         let mods_folder = if self.mods_folder.is_empty() { Value::Null } else { json!(self.mods_folder) };
-        let text = serde_json::to_string_pretty(
-            &json!({"key": self.key, "console": console, "gameFolder": game_folder, "modsFolder": mods_folder}),
-        )
+        let ps4_files = if self.ps4_files.is_empty() { Value::Null } else { json!(self.ps4_files) };
+        let text = serde_json::to_string_pretty(&json!({
+            "key": self.key,
+            "console": console,
+            "gameFolder": game_folder,
+            "modsFolder": mods_folder,
+            "ps4GameFiles": ps4_files,
+        }))
         .unwrap();
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
@@ -351,9 +362,11 @@ mod tests {
         let mut state = HelperState::load(&path).unwrap();
         assert!(is_hex32(&state.key) && state.console.is_empty());
         state.console = "192.168.1.20".into();
+        state.ps4_files = "D:\\Games\\CUSA04013".into();
         state.save().unwrap();
         let again = HelperState::load(&path).unwrap();
         assert_eq!((again.key.as_str(), again.console.as_str()), (state.key.as_str(), "192.168.1.20"));
+        assert_eq!(again.ps4_files, "D:\\Games\\CUSA04013");
         // The earlier helpers' file, with "console": null, still loads.
         fs::write(&path, r#"{"key":"00112233445566778899aabbccddeeff","console":null}"#).unwrap();
         let old = HelperState::load(&path).unwrap();

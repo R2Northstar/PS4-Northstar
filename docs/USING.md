@@ -87,6 +87,7 @@ Mods go in `<game folder>\R2Northstar\mods`, one folder each, exactly as on PC; 
 - **Where mods go:** the shadPS4 game folder chosen on the Install tab, or, for a PS4, a folder of your choice. Mods go in `R2Northstar\mods` inside it; upload that `R2Northstar` folder to `/data/northstar_ps4` over FTP, as in the [installation guide](INSTALL.md#on-a-ps4).
 - **Search** by name, author, description or category. The most downloaded mods are listed first.
 - RPak texture packs are converted for the PS4 as they're installed, with the same converter as `Sync-NorthstarProfile.ps1 -ConvertRpaksForPs4`. A pak it can't convert (a compressed or patch RPak) is left as it is, and the helper says so.
+- Maps ported from Titanfall 1 (such as TF1 Swampland) ship PC shaders, which the PS4's GPU can't run. The helper swaps them for the PS4 game's own compiled shaders, so it needs your PS4 game files: the first time, it uses the game folder from the Install tab if it has them, or asks for the folder (the shadPS4 game folder, such as `CUSA04013`, or a copy of a PS4's game files with `r2\paks\PS4` in it), and remembers it. **Choose…** beside *PS4 game files* on the Mods tab changes it. The first swap reads the game's paks (about a minute); after that the shader list is kept. The water in these maps uses a shader the PS4 doesn't have, so the helper gives it the game's refracting glass instead: it looks murkier than on PC.
 - A mod that includes a plugin (a Windows DLL) is installed, but the helper warns that the plugin can't run.
 - **Installed from Thunderstore** lists what the helper installed, with **Update** when a newer version is out, and **Remove**. Removing takes out only that mod's folders; the mods it needed stay. The list is kept in `R2Northstar\thunderstore-mods.json`.
 
@@ -104,11 +105,11 @@ Thunderstore publishes no checksum for its downloads, so the helper checks each 
 - per-mod save data (Northstar's Safe I/O), with PC's rules: `.txt` and `.json` files only, up to 50 MB per mod.
 
 **Needs converting:**
-- RPak texture and material packs (`paks/*.rpak`, `*.starpak`). PC-format paks can't be read on the PS4, and the game refuses them instead of crashing. Northstar.Custom's come converted in the release, and the token helper's **Mods** tab converts the ones it installs. For mods installed another way, a copy of this repository converts them: `scripts\Sync-NorthstarProfile.ps1 -ConvertRpaksForPs4`, or `New-NorthstarProfile.ps1` with the same switch (see [BUILDING.md](BUILDING.md)). Converted packs tested so far: the smooshie CAR UwU and Volt UwU weapon skins, and S2Mods' Resonance Rifle.
+- RPak texture and material packs (`paks/*.rpak`, `*.starpak`). PC-format paks can't be read on the PS4, and the game refuses them instead of crashing. Northstar.Custom's come converted in the release, and the token helper's **Mods** tab converts the ones it installs. For mods installed another way, a copy of this repository converts them: `scripts\Sync-NorthstarProfile.ps1 -ConvertRpaksForPs4`, or `New-NorthstarProfile.ps1` with the same switch (see [BUILDING.md](BUILDING.md)). Converted packs tested so far: the smooshie CAR UwU and Volt UwU weapon skins, S2Mods' Resonance Rifle, and the TF1 Swampland map (hosted in shadPS4).
 
 **Doesn't work yet:**
 - compressed or patch RPaks (no current tool makes them);
-- RPaks with shaders: their PC shaders can't run on the PS4's GPU, so the game refuses those paks. Maps ported from Titanfall 1 (such as TF1 Swampland) ship them and don't load;
+- RPaks with PC shaders, unless the token helper installed them: their DXBC bytecode can't run on the PS4's GPU, so the game refuses those paks. Maps ported from Titanfall 1 (such as TF1 Swampland) ship them; install them with the helper's **Mods** tab, which swaps in the PS4's own shaders (see above);
 - plugins (Windows DLLs).
 
 Other tested mods include Rwyn's Kraber reload sound pack, S2.SpeedometerV2 (a HUD with Mod Settings), the `bobthebob.mp_box` and taskinoz Minecraft Glitch custom maps, and Moblin.Archon's particles.

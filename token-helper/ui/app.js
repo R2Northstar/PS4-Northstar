@@ -161,6 +161,8 @@ function renderMods(mods, events) {
   $("mods-choose").disabled = mods.busy;
   $("mods-dir").textContent = mods.modsDir ||
     (mods.target === "folder" ? "Choose a folder for your PS4's mods." : "Choose the game folder on the Install tab first.");
+  $("ps4-files").textContent = "PS4 game files: " + (mods.ps4Files || "asked for when a map needs them");
+  $("ps4-files-choose").disabled = mods.busy;
   const shown = mods.results.length, all = shown >= 40;
   $("mods-count").textContent = !mods.loaded ? "" :
     !mods.query.trim() ? `The ${shown} most downloaded of ${mods.total} mods. Search to find others.`
@@ -181,6 +183,7 @@ for (const radio of document.querySelectorAll("input[name=mods-target]"))
     targetShown = ""; // show what the helper chose on the next poll
   });
 $("mods-choose").addEventListener("click", () => invoke("choose_mods_folder").catch(() => {}));
+$("ps4-files-choose").addEventListener("click", () => invoke("choose_ps4_files").catch(() => {}));
 let searchTimer = 0;
 $("mods-query").addEventListener("input", () => {
   clearTimeout(searchTimer);

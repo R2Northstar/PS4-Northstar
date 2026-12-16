@@ -518,6 +518,7 @@ fn reads_and_searches_thunderstore() {
 #[test]
 fn installs_updates_and_removes_thunderstore_mods() {
     use crate::thunderstore;
+    let mut no_ps4_shaders = || Err::<(PathBuf, String), String>("no PS4 game files".to_string());
     let root = temp_dir("thunderstore");
     let site = root.join("site");
     std::fs::create_dir_all(&site).unwrap();
@@ -548,7 +549,7 @@ fn installs_updates_and_removes_thunderstore_mods() {
     let progress = |line: String| lines.lock().unwrap().push(line);
 
     // Install, with its dependency.
-    let text = thunderstore::install(&catalog, "A-Skin", &mods, &progress).unwrap();
+    let text = thunderstore::install(&catalog, "A-Skin", &mods, &mut no_ps4_shaders, &progress).unwrap();
     assert!(text.contains("Installed A-Skin 1.0.0, with B-Lib."), "{text}");
     assert!(text.contains("plugin"), "{text}");
     assert!(text.contains("Gone-Missing"), "{text}");
@@ -570,18 +571,18 @@ fn installs_updates_and_removes_thunderstore_mods() {
     let packages: &[(&str, &str, &[&str])] =
         &[("A-Skin", "1.1.0", &["B-Lib-1.0.0"]), ("B-Lib", "1.0.0", &[]), ("C-NoMod", "1.0.0", &[])];
     let catalog = thunderstore::fetch_packages(&fake_thunderstore(site.clone(), packages, None)).unwrap();
-    thunderstore::install(&catalog, "A-Skin", &mods, &progress).unwrap();
+    thunderstore::install(&catalog, "A-Skin", &mods, &mut no_ps4_shaders, &progress).unwrap();
     assert!(!mods.join("A.Skin").exists() && mods.join("A.Skin2/mod.json").is_file());
     assert!(lines.lock().unwrap().iter().any(|l| l.contains("B-Lib 1.0.0 is already installed")));
     // Installing the dependency itself makes it a mod of its own.
-    thunderstore::install(&catalog, "B-Lib", &mods, &progress).unwrap();
+    thunderstore::install(&catalog, "B-Lib", &mods, &mut no_ps4_shaders, &progress).unwrap();
     assert!(!thunderstore::installed(&mods).iter().find(|i| i.full_name == "B-Lib").unwrap().dependency);
 
     // A package with no mod in it, one that isn't there, and a bad download change nothing.
-    assert!(thunderstore::install(&catalog, "C-NoMod", &mods, &progress).unwrap_err().contains("no Northstar mod"));
-    assert!(thunderstore::install(&catalog, "Nobody-Here", &mods, &progress).is_err());
+    assert!(thunderstore::install(&catalog, "C-NoMod", &mods, &mut no_ps4_shaders, &progress).unwrap_err().contains("no Northstar mod"));
+    assert!(thunderstore::install(&catalog, "Nobody-Here", &mods, &mut no_ps4_shaders, &progress).is_err());
     let catalog = thunderstore::fetch_packages(&fake_thunderstore(site.clone(), packages, Some("A-Skin"))).unwrap();
-    let error = thunderstore::install(&catalog, "A-Skin", &mods, &progress).unwrap_err();
+    let error = thunderstore::install(&catalog, "A-Skin", &mods, &mut no_ps4_shaders, &progress).unwrap_err();
     assert!(error.contains("did not download correctly"), "{error}");
     assert!(mods.join("A.Skin2/mod.json").is_file());
 
@@ -600,13 +601,14 @@ fn installs_updates_and_removes_thunderstore_mods() {
 #[test]
 fn converts_rpaks_like_the_script() {
     let (Ok(pc), Ok(ps4)) = (std::env::var("NS_TEST_RPAK_PC"), std::env::var("NS_TEST_RPAK_PS4")) else { return };
+    let mut no_ps4_shaders = || Err::<(PathBuf, String), String>("no PS4 game files".to_string());
     let root = temp_dir("rpak");
     let paks = root.join("Mod/paks");
     std::fs::create_dir_all(&paks).unwrap();
     for entry in std::fs::read_dir(&pc).unwrap().flatten() {
         std::fs::copy(entry.path(), paks.join(entry.file_name())).unwrap();
     }
-    let report = crate::rpak::convert_mod(&root.join("Mod")).unwrap();
+    let report = crate::rpak::convert_mod(&root.join("Mod"), &mut no_ps4_shaders).unwrap();
     assert!(!report.converted.is_empty() && report.skipped.is_empty(), "{report:?}");
     for entry in std::fs::read_dir(&ps4).unwrap().flatten() {
         let name = entry.file_name();
@@ -626,19 +628,110 @@ fn live_thunderstore() {
     if std::env::var("NS_TEST_THUNDERSTORE").is_err() {
         return;
     }
+    let mut no_ps4_shaders = || Err::<(PathBuf, String), String>("no PS4 game files".to_string());
     use crate::thunderstore;
     let catalog = thunderstore::fetch_packages(thunderstore::PACKAGES_API).unwrap();
     assert!(catalog.len() > 1000, "{}", catalog.len());
     let mods = temp_dir("live-thunderstore").join("R2Northstar/mods");
     let lines = Mutex::new(Vec::<String>::new());
     let progress = |line: String| lines.lock().unwrap().push(line);
-    let text = thunderstore::install(&catalog, "smooshie-CAR_UwU", &mods, &progress).unwrap();
+    let text = thunderstore::install(&catalog, "smooshie-CAR_UwU", &mods, &mut no_ps4_shaders, &progress).unwrap();
     assert!(mods.join("TimeIsUnending.CAR UwU/paks/CAR UwU.rpak").is_file(), "{text}");
     assert!(lines.lock().unwrap().iter().any(|l| l.contains("Converted TimeIsUnending.CAR UwU")), "{:?}", lines.lock().unwrap());
-    let text = thunderstore::install(&catalog, "S2Mods-SpeedometerV2", &mods, &progress).unwrap();
+    let text = thunderstore::install(&catalog, "S2Mods-SpeedometerV2", &mods, &mut no_ps4_shaders, &progress).unwrap();
     assert!(mods.join("S2.SpeedometerV2/mod.json").is_file(), "{text}");
     for line in lines.lock().unwrap().iter() {
         println!("{line}");
     }
     let _ = std::fs::remove_dir_all(mods.parent().unwrap().parent().unwrap());
+}
+
+/// The PS4 game files can be picked at the game folder, its paks folder or
+/// the PS4 folder itself; the PC game's Win64 folder is refused.
+#[test]
+fn finds_the_ps4_paks_folder() {
+    use crate::rpak::ps4_paks_dir;
+    let root = temp_dir("ps4-paks");
+    let game = root.join("CUSA04013");
+    let paks = game.join("r2/paks/PS4");
+    std::fs::create_dir_all(&paks).unwrap();
+    std::fs::write(paks.join("common.rpak"), b"x").unwrap();
+    for pick in [&game, &game.join("r2"), &game.join("r2/paks"), &paks] {
+        assert_eq!(ps4_paks_dir(pick).as_deref(), Some(paks.as_path()), "{}", pick.display());
+    }
+    let pc = root.join("Titanfall2/r2/paks/Win64");
+    std::fs::create_dir_all(&pc).unwrap();
+    std::fs::write(pc.join("common.rpak"), b"x").unwrap();
+    assert_eq!(ps4_paks_dir(&root.join("Titanfall2")), None);
+    assert_eq!(ps4_paks_dir(&pc), None);
+    assert_eq!(ps4_paks_dir(&root.join("missing")), None);
+}
+
+/// The shader index is kept in its cache while the paks are unchanged, and
+/// a folder without shader sets is refused.
+#[test]
+fn caches_the_ps4_shader_index() {
+    use crate::rpak::shader_index;
+    let root = temp_dir("ps4-index");
+    let paks = root.join("PS4");
+    std::fs::create_dir_all(&paks).unwrap();
+    std::fs::write(paks.join("common.rpak"), b"not an rpak").unwrap();
+    let cache = root.join("index.txt");
+    let quiet = |_: String| {};
+    assert!(shader_index(&paks, &cache, &quiet).unwrap_err().contains("no shader"));
+    let key = format!("# ps4-shader-index 1 1 11 {}\n", paks.display());
+    std::fs::write(&cache, format!("{key}S 1 2 3 00 common.rpak x\n")).unwrap();
+    assert_eq!(shader_index(&paks, &cache, &quiet).unwrap(), "S 1 2 3 00 common.rpak x\n");
+    // A changed pak makes the cache stale, so the paks are read again.
+    std::fs::write(paks.join("common.rpak"), b"still not an rpak").unwrap();
+    assert!(shader_index(&paks, &cache, &quiet).is_err());
+}
+
+/// A real map mod with PC shaders (`NS_TEST_PS4_MAP`, its folder, not
+/// changed) converted with the PS4 game files (`NS_TEST_PS4_GAME`): the
+/// shaders are swapped and the water overridden.
+#[test]
+fn swaps_a_real_maps_shaders() {
+    let (Ok(map), Ok(game)) = (std::env::var("NS_TEST_PS4_MAP"), std::env::var("NS_TEST_PS4_GAME")) else { return };
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    // NS_TEST_PS4_MAP_OUT keeps the converted mod there, to try in the game.
+    let keep = std::env::var("NS_TEST_PS4_MAP_OUT").ok().map(PathBuf::from);
+    let root = temp_dir("real-map");
+    let mod_folder = keep.unwrap_or_else(|| root.join("Map"));
+    assert!(!std::path::Path::new(&map).starts_with(&mod_folder), "NS_TEST_PS4_MAP_OUT holds the map");
+    let _ = std::fs::remove_dir_all(&mod_folder);
+    copy(std::path::Path::new(&map), &mod_folder);
+    let paks = crate::rpak::ps4_paks_dir(std::path::Path::new(&game)).expect("PS4 game files");
+    let cache = root.join("ps4-shader-index.txt");
+    let mut asked = 0;
+    let mut ps4_shaders = || {
+        asked += 1;
+        let index = crate::rpak::shader_index(&paks, &cache, &|_| {})?;
+        Ok((paks.clone(), index))
+    };
+    let report = crate::rpak::convert_mod(&mod_folder, &mut ps4_shaders).unwrap();
+    assert!(!report.shaders.is_empty(), "{:?}", report.skipped);
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    assert!(asked >= 1);
+    let water = crate::water::override_water(&mod_folder).unwrap();
+    assert!(!water.is_empty());
+    for name in &report.shaders {
+        let pak = std::fs::read(mod_folder.join("paks").join(name)).unwrap();
+        assert_eq!(crate::rpak::pc_shaders(&pak), 0, "{name} still has PC shaders");
+    }
+    // The second time the index comes from its cache.
+    let started = std::time::Instant::now();
+    crate::rpak::shader_index(&paks, &cache, &|_| {}).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&root);
 }

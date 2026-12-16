@@ -122,7 +122,7 @@
   <!-- Mods -->
   <div class="panel" id="panel-mods" role="tabpanel" aria-labelledby="tab-mods" hidden>
     <p class="lead">Finds mods on <strong>Thunderstore</strong> and installs them with the mods they need.
-      Texture packs (RPaks) are converted for the PS4 as they're installed. Plugins (Windows DLLs) don't work on PS4 Northstar.</p>
+      Texture packs (RPaks) and map shaders are converted for the PS4 as they're installed. Plugins (Windows DLLs) don't work on PS4 Northstar.</p>
 
     <section class="tile" aria-labelledby="where-title">
       <h2 id="where-title"><span class="step">1</span>Where mods go</h2>
@@ -136,6 +136,12 @@
       <div class="row">
         <code class="path" id="mods-dir">No folder chosen</code>
         <button class="ghost" id="mods-choose" hidden>Choose…</button>
+      </div>
+      <p class="note" id="ps4-files-note">Maps ported from Titanfall 1 come with shaders made for PC. The helper swaps them for
+        the PS4 game's own, read from your PS4 game files: the game folder on the Install tab, or a folder it asks for.</p>
+      <div class="row">
+        <code class="path" id="ps4-files">PS4 game files: asked for when a map needs them</code>
+        <button class="ghost" id="ps4-files-choose">Choose…</button>
       </div>
     </section>
 
