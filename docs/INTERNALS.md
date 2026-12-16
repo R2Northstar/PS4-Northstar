@@ -397,6 +397,36 @@ highest-priority mod wins) and on-request paks (a mod pak loaded when the game a
 name it does not have, checked against `/app0/r2/paks/PS4/`) follow PC's `LoadPakAsync` hook
 (`ResolveRpakRequest`). The legacy `"<pak>": "<map regex>"` form is not supported.
 
+**Map paks.** The engine's map loader (`engine+0x121500`) doesn't reach the two patched call
+sites: it calls the loader through slot `+0x18` of rtech's interface table (filled by rtech's
+export, pointed to by `engine+0x3dfd08`). The runtime repoints that slot at the hook once rtech
+has filled the table, so map paks get Aliases and Postload rules too. The engine requests
+`<map>_patch.rpak` only when `paks\PS4\` has it; PC always does, so when the request comes
+from the map loader and a mod has the patch pak, the hook loads it and stores the handle in
+`engine+0x3e7bd4`, where the engine unloads it at the next map. Paks whose `shdr` assets
+hold PC (DXBC) bytecode are refused: it aborts `materialsystem_ps4`. Shaders holding PS4
+bytecode load.
+
+**Map shaders.** PS4 shaders are Sony `Shdr` binaries from the SDK's PSSL compiler, so a PC
+map's HLSL can't be recompiled for it. The token helper gives a map pak the PS4 game's own
+compiled shader for the same uber variant instead (`rpak_shader_transplant.h`). Each PC shader
+set (`shds`, 88 bytes) is matched to a PS4 one: by name when it is `<material>/<variant>`, and
+otherwise by its property block (`0x10`-`0x48`, the texture and sampler counts), its vertex
+shader (the vertex layout suffix, `_fix`, `_skn` or `_wld`) and whether its DXBC pixel shader
+uses `discard` (a `Cut` variant). Each `shdr` the pak owns then takes the matching PS4 shader:
+its 32-byte header keeps the PC name pointer, and the PS4 pages its data pointers and CPU data
+reach are copied in whole, with every page their pointers reach, after the pak's own pages.
+New pointers are added, the set's properties are replaced with the PS4 set's, and `shdr`,
+`shds` and `matl` assets get the new page count as their `pageEnd`. The PS4 paks are RTech
+compressed; the helper decompresses them with LegionPlus's decompressor
+(`token-helper/src-tauri/native/rtech_decompress.cpp`, GPL-3) and keeps an index of the PS4
+sets (`ps4-shader-index.txt` beside its settings, rebuilt when the paks change). PC sets are
+named `<material>/<variant>`; PS4 ones are the bare variant, with the same GUIDs. `_fix` and
+`_skn` sets are in `common.rpak`; `_wld` ones only in map paks, so those are read too.
+TF1 ports' water materials use the `Water` shader, which the PS4 lacks (it crashes at
+`materialsystem_ps4+0x2c2f1`); the helper overrides those VMTs with `Refract` and
+`world/windows/glass_waterfall_nml` from `mp_common`.
+
 **STARPaks.** A v7 header lists its streamed files (NUL-separated, offset `0x58`, length
 `0x38`). Discovery validates them (no absolute or `..` paths) and redirects a stream open to
 `<mod>/paks/<path>` only when the mod ships that file; a mod pak may also stream from the game's

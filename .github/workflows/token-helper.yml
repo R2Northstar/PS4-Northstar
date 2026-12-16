@@ -23,15 +23,21 @@ jobs:
             artifacts: |
               token-helper/src-tauri/target/release/NorthstarPS4TokenHelper.exe
               token-helper/src-tauri/target/release/bundle/nsis/*.exe
+              token-helper/THIRD_PARTY_NOTICES.md
+              token-helper/src-tauri/native/LICENSE-GPL-3.0.txt
           - os: macos-latest
             build: --target universal-apple-darwin --bundles dmg
             artifacts: |
               token-helper/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+              token-helper/THIRD_PARTY_NOTICES.md
+              token-helper/src-tauri/native/LICENSE-GPL-3.0.txt
           - os: ubuntu-22.04
             build: --bundles appimage,deb
             artifacts: |
               token-helper/src-tauri/target/release/bundle/appimage/*.AppImage
               token-helper/src-tauri/target/release/bundle/deb/*.deb
+              token-helper/THIRD_PARTY_NOTICES.md
+              token-helper/src-tauri/native/LICENSE-GPL-3.0.txt
     runs-on: ${{ matrix.os }}
     defaults:
       run:

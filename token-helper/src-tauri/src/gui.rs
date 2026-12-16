@@ -5,10 +5,12 @@
 
 use crate::install::{self, FolderInfo, Sources};
 use crate::options::{HelperState, Options, VERSION};
+use crate::rpak;
 use crate::service::{is_address, ConsoleStatus, Event, Identity, Service};
+use crate::thunderstore::{self, Package};
 use serde::Serialize;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 #[derive(Clone, Default, Serialize)]
@@ -48,6 +50,45 @@ pub struct InstallView {
     pub result: Message,
 }
 
+/// A Thunderstore package in the Mods tab's search results.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRow {
+    #[serde(flatten)]
+    pub package: Package,
+    pub installed: String, // the installed version, or ""
+}
+
+/// A package installed from Thunderstore.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledRow {
+    pub full_name: String,
+    pub version: String,
+    pub latest: String, // the newest version on Thunderstore, once known
+    pub dependency: bool,
+    pub folders: Vec<String>,
+}
+
+/// The Mods tab.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModsView {
+    pub target: String, // "game" (the Install tab's folder) or "folder" (for a PS4)
+    pub folder: String, // the folder for a PS4
+    pub mods_dir: String, // where mods go, or "" when there's nowhere yet
+    pub loaded: bool,   // Thunderstore's list is in
+    pub total: usize,
+    pub query: String,
+    pub results: Vec<ModRow>,
+    pub installed: Vec<InstalledRow>,
+    pub busy: bool,
+    pub working_on: String, // the package being installed or removed
+    pub result: Message,
+    /// The PS4 game files, for maps with PC shaders, or "" until they're needed.
+    pub ps4_files: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StateReply {
@@ -56,6 +97,8 @@ pub struct StateReply {
     events: Vec<Event>,
     install: InstallView,
     install_events: Vec<Event>,
+    mods: ModsView,
+    mods_events: Vec<Event>,
     version: &'static str,
 }
 
@@ -68,6 +111,15 @@ pub struct Ui {
     sources: Sources,
     install: Mutex<InstallView>,
     install_log: Mutex<(u64, Vec<Event>)>,
+    catalog: Mutex<Option<Arc<Vec<Package>>>>,
+    mods: Mutex<ModsView>,
+    mods_log: Mutex<(u64, Vec<Event>)>,
+    /// For the folder picker during an install.
+    app: OnceLock<tauri::AppHandle>,
+    /// Where the PS4 shader index is kept (beside token-helper.json).
+    data_dir: PathBuf,
+    /// The PS4 game's paks folder and shader index, once read this session.
+    ps4_shaders: Mutex<Option<(PathBuf, String)>>,
 }
 
 fn message(text: impl Into<String>, kind: &str) -> Message {
@@ -96,6 +148,12 @@ impl Ui {
             ..View::default()
         };
         let install = InstallView { folder: state.game_folder.clone(), ..InstallView::default() };
+        let mods = ModsView {
+            target: if state.mods_folder.is_empty() { "game".into() } else { "folder".into() },
+            folder: state.mods_folder.clone(),
+            ps4_files: state.ps4_files.clone(),
+            ..ModsView::default()
+        };
         Ok(Arc::new(Ui {
             service,
             state: Mutex::new(state),
@@ -105,6 +163,12 @@ impl Ui {
             sources: o.sources.clone(),
             install: Mutex::new(install),
             install_log: Mutex::new((0, Vec::new())),
+            catalog: Mutex::new(None),
+            mods: Mutex::new(mods),
+            mods_log: Mutex::new((0, Vec::new())),
+            app: OnceLock::new(),
+            data_dir: o.key_file.parent().map(Path::to_path_buf).unwrap_or_default(),
+            ps4_shaders: Mutex::new(None),
         }))
     }
 
@@ -135,9 +199,10 @@ impl Ui {
         self.state.lock().unwrap().console.clone()
     }
 
-    pub fn reply(&self, since: u64, install_since: u64) -> StateReply {
+    pub fn reply(&self, since: u64, install_since: u64, mods_since: u64) -> StateReply {
         let install_events =
             self.install_log.lock().unwrap().1.iter().filter(|e| e.seq > install_since).cloned().collect();
+        let mods_events = self.mods_log.lock().unwrap().1.iter().filter(|e| e.seq > mods_since).cloned().collect();
         let mut view = self.view.lock().unwrap().clone();
         view.paired = self.remembered();
         StateReply {
@@ -145,6 +210,8 @@ impl Ui {
             events: self.service.events_since(since),
             install: self.install.lock().unwrap().clone(),
             install_events,
+            mods: self.mods.lock().unwrap().clone(),
+            mods_events,
             version: VERSION,
         }
     }
@@ -152,13 +219,26 @@ impl Ui {
     // ---- The Install tab ----
 
     fn install_note(&self, text: &str) {
-        let mut log = self.install_log.lock().unwrap();
+        note_to(&self.install_log, text);
+    }
+
+    fn mods_note(&self, text: &str) {
+        note_to(&self.mods_log, text);
+    }
+}
+
+fn note_to(log: &Mutex<(u64, Vec<Event>)>, text: &str) {
+    {
+        let mut log = log.lock().unwrap();
         log.0 += 1;
         let seq = log.0;
         log.1.push(Event { seq, text: format!("{}  {text}", chrono::Local::now().format("%H:%M:%S")) });
         let excess = log.1.len().saturating_sub(300);
         log.1.drain(..excess);
     }
+}
+
+impl Ui {
 
     fn begin_install(&self) -> bool {
         let mut view = self.install.lock().unwrap();
@@ -240,6 +320,234 @@ impl Ui {
             v.result = Message::default();
         });
         self.refresh_install(false);
+        self.refresh_mods();
+    }
+
+    // ---- The Mods tab ----
+
+    /// The R2Northstar/mods folder mods go in: the game folder's, or the PS4 folder's.
+    fn mods_dir(&self) -> Option<PathBuf> {
+        let (target, folder) = {
+            let mods = self.mods.lock().unwrap();
+            (mods.target.clone(), mods.folder.clone())
+        };
+        let root = if target == "folder" { folder } else { self.install.lock().unwrap().folder.clone() };
+        (!root.is_empty()).then(|| PathBuf::from(root).join("R2Northstar").join("mods"))
+    }
+
+    /// Recomputes what's installed where mods go, against Thunderstore's list.
+    pub fn refresh_mods(&self) {
+        let dir = self.mods_dir();
+        let installed = dir.as_deref().map(thunderstore::installed).unwrap_or_default();
+        let catalog = self.catalog.lock().unwrap().clone();
+        let latest = |name: &str| -> String {
+            catalog
+                .as_ref()
+                .and_then(|c| c.iter().find(|p| p.full_name == name).map(|p| p.version.clone()))
+                .unwrap_or_default()
+        };
+        let rows: Vec<InstalledRow> = installed
+            .iter()
+            .map(|i| InstalledRow {
+                full_name: i.full_name.clone(),
+                version: i.version.clone(),
+                latest: latest(&i.full_name),
+                dependency: i.dependency,
+                folders: i.folders.clone(),
+            })
+            .collect();
+        let mut mods = self.mods.lock().unwrap();
+        mods.mods_dir = dir.map(|d| d.display().to_string()).unwrap_or_default();
+        for row in mods.results.iter_mut() {
+            row.installed = installed
+                .iter()
+                .find(|i| i.full_name == row.package.full_name)
+                .map(|i| i.version.clone())
+                .unwrap_or_default();
+        }
+        mods.installed = rows;
+    }
+
+    /// Thunderstore's list, fetched the first time it's needed.
+    fn catalog(&self) -> Result<Arc<Vec<Package>>, String> {
+        if let Some(catalog) = self.catalog.lock().unwrap().clone() {
+            return Ok(catalog);
+        }
+        self.update_mods(|v| v.result = message("Getting the mod list from Thunderstore...", ""));
+        let packages = Arc::new(thunderstore::fetch_packages(&self.sources.thunderstore_api)?);
+        *self.catalog.lock().unwrap() = Some(Arc::clone(&packages));
+        self.update_mods(|v| {
+            v.loaded = true;
+            v.total = packages.len();
+            v.result = Message::default();
+        });
+        Ok(packages)
+    }
+
+    fn update_mods(&self, change: impl FnOnce(&mut ModsView)) {
+        change(&mut self.mods.lock().unwrap());
+    }
+
+    pub fn search_mods(&self, query: String) {
+        self.update_mods(|v| v.query = query.clone());
+        let catalog = match self.catalog() {
+            Ok(catalog) => catalog,
+            Err(error) => return self.update_mods(|v| v.result = message(error, "error")),
+        };
+        // A newer search may have started while the list was loading.
+        if self.mods.lock().unwrap().query != query {
+            return;
+        }
+        let results: Vec<ModRow> = thunderstore::search(&catalog, &query, 40)
+            .into_iter()
+            .map(|p| ModRow { package: p.clone(), installed: String::new() })
+            .collect();
+        self.update_mods(|v| v.results = results);
+        self.refresh_mods();
+    }
+
+    fn begin_mods(&self, name: &str) -> bool {
+        let mut view = self.mods.lock().unwrap();
+        if view.busy {
+            return false;
+        }
+        view.busy = true;
+        view.working_on = name.to_string();
+        true
+    }
+
+    fn end_mods(&self, outcome: Result<String, String>) {
+        if let Err(error) = &outcome {
+            self.mods_note(error);
+        }
+        self.update_mods(|v| {
+            v.busy = false;
+            v.working_on.clear();
+            v.result = match outcome {
+                Ok(text) => message(text, "ok"),
+                Err(error) => message(error, "error"),
+            };
+        });
+        self.refresh_mods();
+    }
+
+    fn no_mods_dir(&self) -> String {
+        if self.mods.lock().unwrap().target == "folder" {
+            "Choose the folder to put mods in for your PS4.".into()
+        } else {
+            "Choose the game folder on the Install tab first.".into()
+        }
+    }
+
+    pub fn install_mod(self: &Arc<Self>, full_name: String) {
+        if !self.begin_mods(&full_name) {
+            return;
+        }
+        let outcome = (|| {
+            let dir = self.mods_dir().ok_or_else(|| self.no_mods_dir())?;
+            let catalog = self.catalog()?;
+            self.update_mods(|v| v.result = message(format!("Installing {full_name}..."), ""));
+            let ui = Arc::clone(self);
+            let shaders_ui = Arc::clone(self);
+            let mut ps4_shaders = move || shaders_ui.ps4_shaders();
+            let text =
+                thunderstore::install(&catalog, &full_name, &dir, &mut ps4_shaders, &move |line| ui.mods_note(&line))?;
+            Ok(format!("{text} Restart the game to load it."))
+        })();
+        self.end_mods(outcome);
+    }
+
+    pub fn remove_mod(self: &Arc<Self>, full_name: String) {
+        if !self.begin_mods(&full_name) {
+            return;
+        }
+        let outcome = (|| {
+            let dir = self.mods_dir().ok_or_else(|| self.no_mods_dir())?;
+            let ui = Arc::clone(self);
+            thunderstore::remove(&full_name, &dir, &move |line| ui.mods_note(&line))
+        })();
+        self.end_mods(outcome);
+    }
+
+    /// Remembers the PS4 game files, if `folder` holds them.
+    fn set_ps4_files(&self, folder: &Path) -> Result<PathBuf, String> {
+        let paks = rpak::ps4_paks_dir(folder).ok_or_else(|| {
+            format!(
+                "{} doesn't have the PS4 game's paks. Choose the PS4 Titanfall 2 game folder: the one with r2\\paks\\PS4 in it.",
+                folder.display()
+            )
+        })?;
+        let text = folder.display().to_string();
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.ps4_files != text {
+                state.ps4_files = text.clone();
+                let _ = state.save();
+            }
+        }
+        let mut cached = self.ps4_shaders.lock().unwrap();
+        if cached.as_ref().is_some_and(|(dir, _)| *dir != paks) {
+            *cached = None;
+        }
+        drop(cached);
+        self.update_mods(|v| v.ps4_files = text);
+        Ok(paks)
+    }
+
+    fn pick_ps4_files(&self) -> Option<PathBuf> {
+        use tauri_plugin_dialog::DialogExt;
+        let app = self.app.get()?;
+        app.dialog()
+            .file()
+            .set_title("Choose your PS4 Titanfall 2 game files (the folder with r2\\paks\\PS4 in it)")
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+    }
+
+    /// The PS4 game's paks and shader index, for a mod with PC shaders: from
+    /// the folder chosen before, else the Install tab's game folder (shadPS4's
+    /// copy of the game has them), else the player is asked. The folder is
+    /// remembered once it is found.
+    fn ps4_shaders(&self) -> Result<(PathBuf, String), String> {
+        if let Some(cached) = self.ps4_shaders.lock().unwrap().clone() {
+            return Ok(cached);
+        }
+        let saved = self.state.lock().unwrap().ps4_files.clone();
+        let game = self.install.lock().unwrap().folder.clone();
+        let found = [saved, game].into_iter().filter(|f| !f.is_empty()).map(PathBuf::from).find(|f| rpak::ps4_paks_dir(f).is_some());
+        let folder = match found {
+            Some(folder) => folder,
+            None => {
+                self.mods_note("This mod has map shaders made for PC. Choose your PS4 game files, so they can be swapped for the PS4 game's own.");
+                self.update_mods(|v| v.result = message("Choose your PS4 Titanfall 2 game files (the folder with r2\\paks\\PS4 in it)...", ""));
+                self.pick_ps4_files().ok_or_else(|| "no PS4 game files were chosen".to_string())?
+            }
+        };
+        let paks = self.set_ps4_files(&folder)?;
+        let cache = self.data_dir.join("ps4-shader-index.txt");
+        let index = rpak::shader_index(&paks, &cache, &|line| self.mods_note(&line))?;
+        *self.ps4_shaders.lock().unwrap() = Some((paks.clone(), index.clone()));
+        Ok((paks, index))
+    }
+
+    /// Mods go in the game folder ("game"), or in the PS4 folder ("folder"):
+    /// `folder` when given, else the one chosen before.
+    pub fn set_mods_target(&self, target: &str, folder: Option<String>) {
+        let folder = folder.unwrap_or_else(|| self.mods.lock().unwrap().folder.clone());
+        let to_folder = target == "folder" && !folder.is_empty();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.mods_folder = if to_folder { folder.clone() } else { String::new() };
+            let _ = state.save();
+        }
+        self.update_mods(|v| {
+            v.target = if to_folder { "folder".into() } else { "game".into() };
+            if !folder.is_empty() {
+                v.folder = folder;
+            }
+            v.result = Message::default();
+        });
+        self.refresh_mods();
     }
 
     pub fn run_install(self: &Arc<Self>) {
@@ -424,8 +732,65 @@ impl Ui {
 }
 
 #[tauri::command]
-fn get_state(ui: tauri::State<Arc<Ui>>, since: u64, install_since: u64) -> StateReply {
-    ui.reply(since, install_since)
+fn get_state(ui: tauri::State<Arc<Ui>>, since: u64, install_since: u64, mods_since: u64) -> StateReply {
+    ui.reply(since, install_since, mods_since)
+}
+
+#[tauri::command]
+fn search_mods(ui: tauri::State<Arc<Ui>>, query: String) {
+    let ui = Arc::clone(&ui);
+    thread::spawn(move || ui.search_mods(query));
+}
+
+#[tauri::command]
+fn install_mod(ui: tauri::State<Arc<Ui>>, full_name: String) {
+    let ui = Arc::clone(&ui);
+    thread::spawn(move || ui.install_mod(full_name));
+}
+
+#[tauri::command]
+fn remove_mod(ui: tauri::State<Arc<Ui>>, full_name: String) {
+    let ui = Arc::clone(&ui);
+    thread::spawn(move || ui.remove_mod(full_name));
+}
+
+#[tauri::command]
+fn set_mods_target(ui: tauri::State<Arc<Ui>>, target: String) {
+    ui.set_mods_target(&target, None);
+}
+
+/// Picks the folder mods go in for a PS4; they go in R2Northstar/mods inside it.
+#[tauri::command]
+async fn choose_mods_folder(app: tauri::AppHandle, ui: tauri::State<'_, Arc<Ui>>) -> Result<(), String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Choose a folder for your PS4's mods (they go in R2Northstar\\mods inside it)")
+        .blocking_pick_folder();
+    if let Some(path) = picked.and_then(|p| p.into_path().ok()) {
+        ui.set_mods_target("folder", Some(path.display().to_string()));
+    }
+    Ok(())
+}
+
+/// Picks the PS4 game files, for maps whose shaders are made for PC.
+#[tauri::command]
+async fn choose_ps4_files(ui: tauri::State<'_, Arc<Ui>>) -> Result<(), String> {
+    let ui = Arc::clone(&ui);
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(folder) = ui.pick_ps4_files() {
+            let outcome = ui.set_ps4_files(&folder);
+            ui.update_mods(|v| {
+                v.result = match outcome {
+                    Ok(_) => message("Saved. Maps with PC shaders get the PS4 game's own from there.", "ok"),
+                    Err(error) => message(error, "error"),
+                }
+            });
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Opens the system folder picker. Async, so the window's thread isn't blocked while it's open.
@@ -499,9 +864,17 @@ pub fn run(o: &Options) -> i32 {
     let starter = Arc::clone(&ui);
     thread::spawn(move || starter.start());
     let checker = Arc::clone(&ui);
-    thread::spawn(move || checker.refresh_install(true));
+    thread::spawn(move || {
+        checker.refresh_install(true);
+        checker.refresh_mods();
+    });
+    let for_setup = Arc::clone(&ui);
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let _ = for_setup.app.set(app.handle().clone());
+            Ok(())
+        })
         .manage(Arc::clone(&ui))
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -511,7 +884,13 @@ pub fn run(o: &Options) -> i32 {
             choose_game_folder,
             check_install,
             install_now,
-            uninstall_now
+            uninstall_now,
+            search_mods,
+            install_mod,
+            remove_mod,
+            set_mods_target,
+            choose_mods_folder,
+            choose_ps4_files
         ])
         .run(tauri::generate_context!());
     ui.service.stop();

@@ -10,6 +10,7 @@
     "conCommandBaseConstructor": { "virtualAddress": "0x204e60", "preimage": "4889f84c8d1d96f51a004d85c9488d3d" },
     "engineCvarRegistrationThunk": { "virtualAddress": "0x2df1c0", "preimage": "554889e54156534889f04989fe488d3d" },
     "hostStateFrameUpdate": { "virtualAddress": "0x1334d0", "preimage": "554889e54157415641554154534881ecd8010000" },
+    "mapPakLoadCall": { "virtualAddress": "0x121590", "preimage": "41ff5618488d9dd0feffff" },
     "hostStateFrameUpdateCall": { "virtualAddress": "0x176151", "preimage": "e87ad3fbff" },
     "subchannelFragmentSkipRead": { "virtualAddress": "0x1a7dd1", "preimage": "4585d27428488bbd78fdffff41c1e103488db5a0fdffff4489d34489cae8fd810600" },
     "subchannelFragmentClamp": { "virtualAddress": "0x1a7b91", "preimage": "81fa000004000f87cf08000081fa3002" },

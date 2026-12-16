@@ -276,7 +276,9 @@ To remove everything, also delete `/data/GoldHEN/plugins/northstar_ps4.prx` and
 | You're disconnected with **Resetting invalid loadout** | You have Northstar's progression turned on and a loadout uses items your account hasn't unlocked. The item goes back to its default, as on PC. |
 | The PS4 seems frozen after a crash | It is saving a crash report. Give it a minute before restarting. |
 
-A PS4 has less memory to spare than shadPS4, so very large mods may not fit. If a mod stops the
+To add mods from Thunderstore, use the token helper's **Mods** tab with **A folder to upload to a
+PS4**, then upload that folder's `R2Northstar` to `/data/northstar_ps4` (see
+[Mods](USING.md#mods)). A PS4 has less memory to spare than shadPS4, so very large mods may not fit. If a mod stops the
 game from starting, remove it from `/data/northstar_ps4/R2Northstar/mods`.
 
 To report a problem, GoldHEN's kernel log (TCP port 3232 on the console) has the runtime's

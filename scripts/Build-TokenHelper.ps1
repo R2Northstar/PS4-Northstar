@@ -46,6 +46,9 @@ try {
 $release = Join-Path $source 'src-tauri\target\release'
 $exe = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'NorthstarPS4TokenHelper.exe' } else { 'NorthstarPS4TokenHelper' }
 Copy-Item -LiteralPath (Join-Path $release $exe) -Destination $Output -Force
+# The helper holds GPL-3 code (THIRD_PARTY_NOTICES.md); its licence goes with it.
+Copy-Item -LiteralPath (Join-Path $source 'THIRD_PARTY_NOTICES.md') -Destination (Join-Path $Output 'NorthstarPS4TokenHelper-THIRD_PARTY_NOTICES.md') -Force
+Copy-Item -LiteralPath (Join-Path $source 'src-tauri\native\LICENSE-GPL-3.0.txt') -Destination (Join-Path $Output 'NorthstarPS4TokenHelper-LICENSE-GPL-3.0.txt') -Force
 if ($Bundle) {
     Get-ChildItem (Join-Path $release 'bundle\nsis') -Filter *.exe | Copy-Item -Destination $Output -Force
 }

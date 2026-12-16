@@ -8,7 +8,8 @@ It runs Northstar's own, unchanged mods through a native PS4 runtime:
 - **Server browser:** join PC and PS4 Northstar servers with your Northstar account and
   progress.
 - **Hosting:** host matches that appear in the browser, for PC, PS4 and shadPS4 players.
-- **Mods:** install mods as on PC, and join servers that download their mods.
+- **Mods:** install mods as on PC or from Thunderstore with the token helper, and join servers
+  that download their mods.
 
 Tested in shadPS4 on Windows, and as a GoldHEN plugin on a standard PS4 on firmware 9.00.
 

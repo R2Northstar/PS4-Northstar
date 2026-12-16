@@ -247,6 +247,13 @@ inline bool ConvertRpakTexturesToPs4(std::vector<std::uint8_t>& rpak,
     }
     if (pageCursor != rpak.size()) { error = "unexpected data after the final page"; return false; }
 
+    // Shaders with PC (DXBC) bytecode can't run on the PS4; ones holding the
+    // PS4 game's own bytecode (rpak_shader_transplant.h) can.
+    RpakTexturePlatforms platforms;
+    if (InspectRpakTexturePlatforms(rpak.data(), rpak.size(), platforms) && platforms.shaders) {
+        error = "it holds PC shaders, which the PS4 cannot run";
+        return false;
+    }
     std::vector<RpakTextureConversionSpec> textures;
     for (std::size_t i = 0; i < assetCount; ++i) {
         const std::size_t descriptor = assetsOffset + i * kAssetSize;
