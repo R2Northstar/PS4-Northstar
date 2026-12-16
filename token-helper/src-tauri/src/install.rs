@@ -47,6 +47,8 @@ pub struct Sources {
     pub northstar_zip_sha256: String,
     pub vanilla_eboot_sha256: String,
     pub patched_eboot_sha256: String,
+    /// Thunderstore's Northstar package list, for the Mods tab.
+    pub thunderstore_api: String,
 }
 
 impl Default for Sources {
@@ -57,6 +59,7 @@ impl Default for Sources {
             northstar_zip_sha256: NORTHSTAR_ZIP_SHA256.into(),
             vanilla_eboot_sha256: VANILLA_EBOOT_SHA256.into(),
             patched_eboot_sha256: PATCHED_EBOOT_SHA256.into(),
+            thunderstore_api: crate::thunderstore::PACKAGES_API.into(),
         }
     }
 }
@@ -256,7 +259,7 @@ impl Release {
     }
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(60))
@@ -312,12 +315,12 @@ fn is_northstar_mods_zip(name: &str) -> bool {
     name.starts_with("northstar-mods-") && name.ends_with(".zip")
 }
 
-fn megabytes(bytes: u64) -> String {
+pub(crate) fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_048_576.0)
 }
 
 /// Downloads `url` to `path`, checking the SHA-256 when one is known.
-fn download(url: &str, path: &Path, sha256: Option<&str>, label: &str, progress: &dyn Fn(String)) -> Result<(), String> {
+pub(crate) fn download(url: &str, path: &Path, sha256: Option<&str>, label: &str, progress: &dyn Fn(String)) -> Result<(), String> {
     let failed = || format!("Downloading {label} failed. Check the internet connection and try again.");
     let response = agent().get(url).call().map_err(|_| failed())?;
     let total: Option<u64> = response.header("Content-Length").and_then(|v| v.parse().ok());
@@ -407,7 +410,7 @@ fn folders_in(zip: &Path, prefix: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-fn write_atomically(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomically(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

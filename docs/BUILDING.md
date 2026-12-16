@@ -9,8 +9,8 @@ Commands run from the repository root in PowerShell unless noted. How the runtim
 - **The game and shadPS4**, set up as in [INSTALL.md](INSTALL.md#what-you-need), for testing.
 - **The runtime:** the OpenOrbis toolchain and LLVM 18 (`clang++`, `ld.lld`, `llvm-nm` on
   `PATH`); see [tools/README.md](../tools/README.md). Python 3.
-- **The token helper:** [Bun](https://bun.sh), Rust (`cargo`) and, on Windows, the Visual
-  Studio C++ build tools.
+- **The token helper:** [Bun](https://bun.sh), Rust (`cargo`) and a C++17 compiler (on
+  Windows, the Visual Studio C++ build tools), for the RPak converter it builds in.
 
 ## Settings
 
@@ -188,6 +188,14 @@ app-icon.png` regenerates the icon set.
 The installer (`src-tauri/src/install.rs`) writes the same eboot patch as
 `Enable-Bootstrap.ps1`. `--releases-api`, `--northstar-zip-url` and the `--*-sha256` options
 point it at other sources; `tests/token_helper/fake_github.py` serves a folder as a release.
+
+The Mods tab (`src-tauri/src/thunderstore.rs`) installs from Thunderstore's package list
+(`--thunderstore-api` points it elsewhere). It converts RPaks with the runtime's offline
+converter, `launcher/include/northstar_ps4/rpak_texture_converter.h`, compiled into the app by
+`build.rs` through `src-tauri/native/rpak_bridge.cpp`, so it gives the same bytes as
+`Convert-NorthstarModRpaks.ps1`. In `cargo test`, `NS_TEST_RPAK_PC` and `NS_TEST_RPAK_PS4` (a
+mod's PC paks, and the same converted by the script) check that, and `NS_TEST_THUNDERSTORE=1`
+installs two mods from the real site.
 
 ## Releases
 
