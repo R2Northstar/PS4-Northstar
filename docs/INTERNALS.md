@@ -523,9 +523,19 @@ register including xmm0–7 (the function is variadic). A save is written only i
 only a 2xx response advances the acknowledged copy (`persistence_write_state.h`).
 `ns_ps4_write_remote_persistence 0` turns writes off.
 
-**`everything_unlocked`.** PC runs `autoexec_ns_server.cfg` on every new game, which sets
-`everything_unlocked 1`; the runtime sets it at startup. Without it a host checks real unlock
-progress and resets loadouts.
+**Mod server autoexec.** PC queues `exec autoexec_ns_server` when a listen server starts
+(`engine/hoststate.cpp` in primedev), so server mods can set console variables. The PS4 engine's
+`exec` only searches the game's own roots (`/app0/platform`, `/app0`, `/app0/r2`,
+`/app0/r2_doNotShip`, `/app0/r1_doNotShip`), which no mod sits on, so the runtime reads the
+winning mod's `cfg/autoexec_ns_server.cfg` through the file overlay and queues its text into the
+engine's command buffer (`Cbuf_AddText`, `engine+0x203f30`, buffer `engine+0x3e74280`) from the
+host-frame hook. A nested `exec` inside that cfg therefore misses mod files too.
+
+The cfg is applied once per boot, not at every listen-server start as on PC. Host Options and
+`ns_startup_args.txt` are applied before it and re-applied two frames later, once the buffer has
+run, so a player's name, description and password still win. This is also where
+`everything_unlocked 1` comes from; without it a host checks real unlock progress and resets
+loadouts.
 
 ## Atlas
 
