@@ -149,6 +149,7 @@ impl Options {
                 "console" | "output" | "key-file" | "advertise-host" | "master-server" | "launcher-version" | "content-id"
                 | "title" | "client-id" | "scope" | "port" | "console-port" | "lsx-port" | "min-seconds-between-tokens"
                 | "install" | "uninstall" | "install-status" | "releases-api" | "northstar-zip-url" | "northstar-zip-sha256"
+                | "thunderstore-api"
                 | "vanilla-eboot-sha256" | "patched-eboot-sha256" => {
                     let value = match inline {
                         Some(value) => value,
@@ -164,6 +165,7 @@ impl Options {
                         "install-status" => o.install_status = Some(PathBuf::from(value)),
                         // For tests and mirrors; not in the help.
                         "releases-api" => o.sources.releases_api = value,
+                        "thunderstore-api" => o.sources.thunderstore_api = value,
                         "northstar-zip-url" => o.sources.northstar_zip_url = value,
                         "northstar-zip-sha256" => o.sources.northstar_zip_sha256 = value.to_ascii_lowercase(),
                         "vanilla-eboot-sha256" => o.sources.vanilla_eboot_sha256 = value.to_ascii_lowercase(),
@@ -246,13 +248,21 @@ pub struct HelperState {
     pub key: String,
     pub console: String,
     pub game_folder: String,
+    /// Where the Mods tab puts mods for a PS4 (to upload over FTP); empty for the game folder.
+    pub mods_folder: String,
     path: PathBuf,
 }
 
 impl HelperState {
     pub fn load(path: &Path) -> Result<HelperState, String> {
         let mut state =
-            HelperState { key: String::new(), console: String::new(), game_folder: String::new(), path: path.to_path_buf() };
+            HelperState {
+            key: String::new(),
+            console: String::new(),
+            game_folder: String::new(),
+            mods_folder: String::new(),
+            path: path.to_path_buf(),
+        };
         if let Ok(text) = fs::read_to_string(path) {
             if let Ok(saved) = serde_json::from_str::<Value>(&text) {
                 if let Some(key) = saved["key"].as_str().filter(|k| is_hex32(k)) {
@@ -263,6 +273,9 @@ impl HelperState {
                 }
                 if let Some(folder) = saved["gameFolder"].as_str() {
                     state.game_folder = folder.into();
+                }
+                if let Some(folder) = saved["modsFolder"].as_str() {
+                    state.mods_folder = folder.into();
                 }
             }
         }
@@ -278,8 +291,11 @@ impl HelperState {
     pub fn save(&self) -> std::io::Result<()> {
         let console = if self.console.is_empty() { Value::Null } else { json!(self.console) };
         let game_folder = if self.game_folder.is_empty() { Value::Null } else { json!(self.game_folder) };
-        let text =
-            serde_json::to_string_pretty(&json!({"key": self.key, "console": console, "gameFolder": game_folder})).unwrap();
+        let mods_folder = if self.mods_folder.is_empty() { Value::Null } else { json!(self.mods_folder) };
+        let text = serde_json::to_string_pretty(
+            &json!({"key": self.key, "console": console, "gameFolder": game_folder, "modsFolder": mods_folder}),
+        )
+        .unwrap();
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }

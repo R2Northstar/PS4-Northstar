@@ -157,6 +157,27 @@ button:disabled { opacity: .45; cursor: default; }
 }
 .log:empty::before { content: "Nothing yet."; color: var(--muted); }
 
+/* Mods */
+.search input[type=text] { margin-top: 0; }
+#mods-count { margin: 8px 0; font-size: 13px; }
+.mods { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+#mods-results { max-height: 420px; overflow: auto; }
+.mods:empty::before { content: attr(data-empty); color: var(--muted); }
+.mod { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px;
+  background: rgba(255, 255, 255, .04); border: 1px solid transparent; }
+.mod:hover { background: rgba(255, 255, 255, .08); }
+.mod-text { flex: 1 1 auto; min-width: 0; }
+.mod-title { font-weight: 600; overflow-wrap: anywhere; }
+.mod-title small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.mod-desc { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.mod-meta { color: var(--muted); font-size: 12px; }
+.mod-meta .tag { color: var(--triangle); }
+.mod-actions { display: flex; gap: 6px; flex: none; }
+.mod-actions button { padding: 5px 14px; font-size: 13px; }
+#mods-result { min-height: 1.5em; margin-top: 10px; }
+#mods-result.ok { color: var(--triangle); }
+#mods-result.error { color: var(--circle); }
+
 footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   color: var(--muted); font-size: 12.5px; padding: 4px 2px 0; }
 .hints { display: inline-flex; gap: 8px; align-items: center; }

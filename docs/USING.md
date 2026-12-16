@@ -81,7 +81,16 @@ If Northstar refuses the sign-in and the helper can't replace it, joining a serv
 
 ## Mods
 
-Mods go in `<game folder>\R2Northstar\mods`, one folder each, exactly as on PC; restart the game after adding or removing one. **Mods** in the main menu turns them on and off, live, as on PC. Your choices are saved in `enabledmods.json` in the data folder, which takes precedence over the one in the game folder.
+Mods go in `<game folder>\R2Northstar\mods`, one folder each, exactly as on PC; restart the game after adding or removing one.
+
+**Installing from Thunderstore.** The token helper's **Mods** tab finds mods on [Thunderstore](https://thunderstore.io/c/northstar/), Northstar's mod site, and installs them with the mods they depend on:
+- **Where mods go:** the shadPS4 game folder chosen on the Install tab, or, for a PS4, a folder of your choice. Mods go in `R2Northstar\mods` inside it; upload that `R2Northstar` folder to `/data/northstar_ps4` over FTP, as in the [installation guide](INSTALL.md#on-a-ps4).
+- **Search** by name, author, description or category. The most downloaded mods are listed first.
+- RPak texture packs are converted for the PS4 as they're installed, with the same converter as `Sync-NorthstarProfile.ps1 -ConvertRpaksForPs4`. A pak it can't convert (a compressed or patch RPak) is left as it is, and the helper says so.
+- A mod that includes a plugin (a Windows DLL) is installed, but the helper warns that the plugin can't run.
+- **Installed from Thunderstore** lists what the helper installed, with **Update** when a newer version is out, and **Remove**. Removing takes out only that mod's folders; the mods it needed stay. The list is kept in `R2Northstar\thunderstore-mods.json`.
+
+Thunderstore publishes no checksum for its downloads, so the helper checks each download's size against the one Thunderstore lists. **Mods** in the main menu turns them on and off, live, as on PC. Your choices are saved in `enabledmods.json` in the data folder, which takes precedence over the one in the game folder.
 
 **Works, as on PC:**
 - scripts and their `RunOn` conditions, mod console variables (Mod Settings) and console commands;
@@ -95,7 +104,7 @@ Mods go in `<game folder>\R2Northstar\mods`, one folder each, exactly as on PC; 
 - per-mod save data (Northstar's Safe I/O), with PC's rules: `.txt` and `.json` files only, up to 50 MB per mod.
 
 **Needs converting:**
-- RPak texture and material packs (`paks/*.rpak`, `*.starpak`). PC-format paks can't be read on the PS4, and the game refuses them instead of crashing. Northstar.Custom's come converted in the release. For other mods, a copy of this repository converts them: `scripts\Sync-NorthstarProfile.ps1 -ConvertRpaksForPs4`, or `New-NorthstarProfile.ps1` with the same switch (see [BUILDING.md](BUILDING.md)). Converted packs tested so far: the smooshie CAR UwU and Volt UwU weapon skins, and S2Mods' Resonance Rifle.
+- RPak texture and material packs (`paks/*.rpak`, `*.starpak`). PC-format paks can't be read on the PS4, and the game refuses them instead of crashing. Northstar.Custom's come converted in the release, and the token helper's **Mods** tab converts the ones it installs. For mods installed another way, a copy of this repository converts them: `scripts\Sync-NorthstarProfile.ps1 -ConvertRpaksForPs4`, or `New-NorthstarProfile.ps1` with the same switch (see [BUILDING.md](BUILDING.md)). Converted packs tested so far: the smooshie CAR UwU and Volt UwU weapon skins, and S2Mods' Resonance Rifle.
 
 **Doesn't work yet:**
 - compressed or patch RPaks (no current tool makes them);

@@ -240,7 +240,7 @@ fn window_flow_signs_in_a_console() {
     let o = test_options("ui", &atlas, fake_lsx(), free_port());
     let ui = Ui::new(&o).unwrap();
     ui.start();
-    let view = ui.reply(0, 0);
+    let view = ui.reply(0, 0, 0);
     let view = serde_json::to_value(&view).unwrap();
     assert_eq!(view["ready"], true);
     assert_eq!(view["ea"]["kind"], "ok");
@@ -251,7 +251,7 @@ fn window_flow_signs_in_a_console() {
     // The same flow against the console, with the port it listens on.
     let ui = Ui::new(&o2).unwrap();
     ui.start();
-    let result = |ui: &Arc<Ui>| serde_json::to_value(ui.reply(0, 0)).unwrap()["result"].clone();
+    let result = |ui: &Arc<Ui>| serde_json::to_value(ui.reply(0, 0, 0)).unwrap()["result"].clone();
     // 127.0.0.1 answers hello here, so start() signs it in as this computer's game first; the
     // fake plays a remote console, which refuses that push without a code.
     ui.sign_in("remote", "127.0.0.1", "12");
@@ -369,6 +369,7 @@ fn installs_updates_and_uninstalls() {
         northstar_zip_sha256: String::new(),
         vanilla_eboot_sha256: sha256_of(&original),
         patched_eboot_sha256: sha256_of(&install::patch_eboot(&original).unwrap()),
+        thunderstore_api: String::new(),
     };
     assert_eq!(install::inspect(&game, &sources).eboot, Eboot::Original);
     let lines = Mutex::new(Vec::<String>::new());
@@ -429,4 +430,215 @@ fn installs_updates_and_uninstalls() {
     assert!(install::uninstall(&game, false, &sources, &progress).is_err());
     assert_eq!(std::fs::read(game.join("eboot.bin")).unwrap(), other);
     let _ = std::fs::remove_dir_all(root);
+}
+
+// ---- Mods from Thunderstore ----
+
+/// Thunderstore's package list and downloads, from `dir` (<Owner-Name>.zip each).
+/// `packages` is (full name, version, dependencies); every download is listed
+/// with its real size, except one named in `wrong_size`.
+fn fake_thunderstore(dir: PathBuf, packages: &[(&str, &str, &[&str])], wrong_size: Option<&str>) -> String {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let mut list: Vec<Value> = packages
+        .iter()
+        .map(|(full_name, version, dependencies)| {
+            let (owner, name) = full_name.split_once('-').unwrap();
+            let size = std::fs::metadata(dir.join(format!("{full_name}.zip"))).map(|m| m.len()).unwrap_or(0);
+            let size = if wrong_size == Some(*full_name) { size + 1 } else { size };
+            json!({
+                "full_name": full_name, "owner": owner, "name": name, "package_url": format!("{base}/p/{full_name}"),
+                "is_deprecated": false, "has_nsfw_content": false, "categories": ["Mods"],
+                "date_updated": "2026-12-01T00:00:00Z",
+                "versions": [
+                    {"version_number": version, "description": format!("{name} for tests"), "downloads": 10,
+                     "download_url": format!("{base}/download/{full_name}"), "file_size": size,
+                     "dependencies": dependencies},
+                    {"version_number": "0.0.1", "downloads": 5, "download_url": "", "dependencies": []}
+                ]
+            })
+        })
+        .collect();
+    list.push(json!({"full_name": "northstar-Northstar", "owner": "northstar", "name": "Northstar", "is_deprecated": false,
+        "versions": [{"version_number": "1.31.15", "download_url": format!("{base}/download/none"), "dependencies": []}]}));
+    list.push(json!({"full_name": "Old-Deprecated", "owner": "Old", "name": "Deprecated", "is_deprecated": true,
+        "versions": [{"version_number": "1.0.0", "download_url": format!("{base}/download/none"), "dependencies": []}]}));
+    let listing = Value::Array(list);
+    thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let url = request.url().to_string();
+            if url == "/packages" {
+                respond(request, 200, listing.clone());
+            } else if let Some(name) = url.strip_prefix("/download/") {
+                match std::fs::read(dir.join(format!("{name}.zip"))) {
+                    Ok(data) => {
+                        let _ = request.respond(tiny_http::Response::from_data(data));
+                    }
+                    Err(_) => respond(request, 404, json!({})),
+                }
+            } else {
+                respond(request, 404, json!({}));
+            }
+        }
+    });
+    format!("{base}/packages")
+}
+
+#[test]
+fn reads_and_searches_thunderstore() {
+    use crate::thunderstore;
+    let text = json!([
+        {"full_name": "A-Skin_Pack", "owner": "A", "name": "Skin_Pack", "is_deprecated": false, "categories": ["Skins"],
+         "versions": [{"version_number": "2.0.0", "description": "Gold", "downloads": 50, "download_url": "u", "file_size": 3,
+                       "dependencies": ["northstar-Northstar-1.31.0", "B-Lib-1.0.0"]},
+                      {"version_number": "1.0.0", "downloads": 25, "download_url": "u", "dependencies": []}]},
+        {"full_name": "B-Lib", "owner": "B", "name": "Lib", "is_deprecated": false, "categories": [],
+         "versions": [{"version_number": "1.0.0", "description": "Helpers", "downloads": 100, "download_url": "u", "dependencies": []}]},
+        {"full_name": "C-Lewd", "owner": "C", "name": "Lewd", "has_nsfw_content": true,
+         "versions": [{"version_number": "1.0.0", "download_url": "u", "dependencies": []}]},
+        {"full_name": "northstar-NorthstarReleaseCandidate", "owner": "northstar", "name": "NorthstarReleaseCandidate",
+         "versions": [{"version_number": "1.0.0", "download_url": "u", "dependencies": []}]}
+    ])
+    .to_string();
+    let packages = thunderstore::parse_packages(&text).unwrap();
+    assert_eq!(packages.iter().map(|p| p.full_name.as_str()).collect::<Vec<_>>(), ["A-Skin_Pack", "B-Lib"]);
+    let skin = &packages[0];
+    assert_eq!((skin.version.as_str(), skin.downloads, skin.file_size), ("2.0.0", 75, 3));
+    assert_eq!(skin.dependencies, ["B-Lib"], "Northstar itself is left out");
+    let names = |query: &str| -> Vec<String> {
+        thunderstore::search(&packages, query, 10).iter().map(|p| p.full_name.clone()).collect()
+    };
+    assert_eq!(names(""), ["B-Lib", "A-Skin_Pack"], "most downloaded first");
+    assert_eq!(names("skin pack"), ["A-Skin_Pack"], "words match the name with spaces");
+    assert_eq!(names("GOLD skins"), ["A-Skin_Pack"], "description and categories, any case");
+    assert!(names("nothing like this").is_empty());
+    assert!(thunderstore::parse_packages("not json").is_err());
+}
+
+#[test]
+fn installs_updates_and_removes_thunderstore_mods() {
+    use crate::thunderstore;
+    let root = temp_dir("thunderstore");
+    let site = root.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    make_zip(&site.join("A-Skin.zip"), &[
+        ("manifest.json", b"{}"),
+        ("README.md", b"readme"),
+        ("mods/A.Skin/mod.json", b"{\"Name\":\"A.Skin\"}"),
+        ("mods/A.Skin/mod/scripts/a.nut", b"// a"),
+        ("mods/A.Skin/../../../escape.txt", b"nope"),
+        ("plugins/a.dll", b"MZ"),
+    ]);
+    make_zip(&site.join("B-Lib.zip"), &[("B-Lib/mods/B.Lib/mod.json", b"{}"), ("B-Lib/mods/B.Lib/b.nut", b"// b")]);
+    make_zip(&site.join("C-NoMod.zip"), &[("manifest.json", b"{}"), ("icon.png", b"png")]);
+    let packages: &[(&str, &str, &[&str])] = &[
+        ("A-Skin", "1.0.0", &["northstar-Northstar-1.31.0", "B-Lib-1.0.0", "Gone-Missing-1.0.0"]),
+        ("B-Lib", "1.0.0", &[]),
+        ("C-NoMod", "1.0.0", &[]),
+    ];
+    let api = fake_thunderstore(site.clone(), packages, None);
+    let catalog = thunderstore::fetch_packages(&api).unwrap();
+    assert_eq!(catalog.len(), 3, "Northstar and deprecated packages are left out");
+
+    let game = root.join("CUSA04013");
+    let mods = game.join("R2Northstar/mods");
+    std::fs::create_dir_all(mods.join("Someone.Mod")).unwrap();
+    std::fs::write(mods.join("Someone.Mod/mod.json"), b"{}").unwrap();
+    let lines = Mutex::new(Vec::<String>::new());
+    let progress = |line: String| lines.lock().unwrap().push(line);
+
+    // Install, with its dependency.
+    let text = thunderstore::install(&catalog, "A-Skin", &mods, &progress).unwrap();
+    assert!(text.contains("Installed A-Skin 1.0.0, with B-Lib."), "{text}");
+    assert!(text.contains("plugin"), "{text}");
+    assert!(text.contains("Gone-Missing"), "{text}");
+    assert_eq!(std::fs::read(mods.join("A.Skin/mod/scripts/a.nut")).unwrap(), b"// a");
+    assert!(mods.join("B.Lib/b.nut").is_file(), "a mod nested below a folder in the zip");
+    assert!(!mods.join("A.Skin/manifest.json").exists() && !mods.join("README.md").exists());
+    assert!(!root.join("escape.txt").exists() && !game.join("escape.txt").exists() && !mods.join("escape.txt").exists());
+    assert!(!mods.join("plugins").exists() && !mods.join("A.Skin/plugins").exists());
+    assert!(mods.join("Someone.Mod/mod.json").is_file());
+    let installed = thunderstore::installed(&mods);
+    let a = installed.iter().find(|i| i.full_name == "A-Skin").unwrap();
+    let b = installed.iter().find(|i| i.full_name == "B-Lib").unwrap();
+    assert_eq!((a.version.as_str(), a.folders.as_slice(), a.dependency), ("1.0.0", &["A.Skin".to_string()][..], false));
+    assert!(b.dependency);
+
+    // An update replaces the folders the old version installed; a dependency
+    // already at its newest version isn't downloaded again.
+    make_zip(&site.join("A-Skin.zip"), &[("mods/A.Skin2/mod.json", b"{}")]);
+    let packages: &[(&str, &str, &[&str])] =
+        &[("A-Skin", "1.1.0", &["B-Lib-1.0.0"]), ("B-Lib", "1.0.0", &[]), ("C-NoMod", "1.0.0", &[])];
+    let catalog = thunderstore::fetch_packages(&fake_thunderstore(site.clone(), packages, None)).unwrap();
+    thunderstore::install(&catalog, "A-Skin", &mods, &progress).unwrap();
+    assert!(!mods.join("A.Skin").exists() && mods.join("A.Skin2/mod.json").is_file());
+    assert!(lines.lock().unwrap().iter().any(|l| l.contains("B-Lib 1.0.0 is already installed")));
+    // Installing the dependency itself makes it a mod of its own.
+    thunderstore::install(&catalog, "B-Lib", &mods, &progress).unwrap();
+    assert!(!thunderstore::installed(&mods).iter().find(|i| i.full_name == "B-Lib").unwrap().dependency);
+
+    // A package with no mod in it, one that isn't there, and a bad download change nothing.
+    assert!(thunderstore::install(&catalog, "C-NoMod", &mods, &progress).unwrap_err().contains("no Northstar mod"));
+    assert!(thunderstore::install(&catalog, "Nobody-Here", &mods, &progress).is_err());
+    let catalog = thunderstore::fetch_packages(&fake_thunderstore(site.clone(), packages, Some("A-Skin"))).unwrap();
+    let error = thunderstore::install(&catalog, "A-Skin", &mods, &progress).unwrap_err();
+    assert!(error.contains("did not download correctly"), "{error}");
+    assert!(mods.join("A.Skin2/mod.json").is_file());
+
+    // Removing takes out only that package's folders.
+    thunderstore::remove("A-Skin", &mods, &progress).unwrap();
+    assert!(!mods.join("A.Skin2").exists());
+    assert!(mods.join("B.Lib/mod.json").is_file() && mods.join("Someone.Mod/mod.json").is_file());
+    assert!(thunderstore::remove("A-Skin", &mods, &progress).is_err());
+    assert_eq!(thunderstore::installed(&mods).len(), 1);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A real mod's PC paks, when NS_TEST_RPAK_PC names a folder of them and
+/// NS_TEST_RPAK_PS4 the same paks converted by scripts/Convert-NorthstarModRpaks.ps1:
+/// the helper's conversion must give the same bytes.
+#[test]
+fn converts_rpaks_like_the_script() {
+    let (Ok(pc), Ok(ps4)) = (std::env::var("NS_TEST_RPAK_PC"), std::env::var("NS_TEST_RPAK_PS4")) else { return };
+    let root = temp_dir("rpak");
+    let paks = root.join("Mod/paks");
+    std::fs::create_dir_all(&paks).unwrap();
+    for entry in std::fs::read_dir(&pc).unwrap().flatten() {
+        std::fs::copy(entry.path(), paks.join(entry.file_name())).unwrap();
+    }
+    let report = crate::rpak::convert_mod(&root.join("Mod")).unwrap();
+    assert!(!report.converted.is_empty() && report.skipped.is_empty(), "{report:?}");
+    for entry in std::fs::read_dir(&ps4).unwrap().flatten() {
+        let name = entry.file_name();
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        if !(lower.ends_with(".rpak") || lower.ends_with(".starpak")) {
+            continue;
+        }
+        assert!(std::fs::read(paks.join(&name)).unwrap() == std::fs::read(entry.path()).unwrap(), "{name:?} differs");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Against the real Thunderstore, when NS_TEST_THUNDERSTORE is set: a skin
+/// with an RPak installs and is converted, and a script-only mod installs.
+#[test]
+fn live_thunderstore() {
+    if std::env::var("NS_TEST_THUNDERSTORE").is_err() {
+        return;
+    }
+    use crate::thunderstore;
+    let catalog = thunderstore::fetch_packages(thunderstore::PACKAGES_API).unwrap();
+    assert!(catalog.len() > 1000, "{}", catalog.len());
+    let mods = temp_dir("live-thunderstore").join("R2Northstar/mods");
+    let lines = Mutex::new(Vec::<String>::new());
+    let progress = |line: String| lines.lock().unwrap().push(line);
+    let text = thunderstore::install(&catalog, "smooshie-CAR_UwU", &mods, &progress).unwrap();
+    assert!(mods.join("TimeIsUnending.CAR UwU/paks/CAR UwU.rpak").is_file(), "{text}");
+    assert!(lines.lock().unwrap().iter().any(|l| l.contains("Converted TimeIsUnending.CAR UwU")), "{:?}", lines.lock().unwrap());
+    let text = thunderstore::install(&catalog, "S2Mods-SpeedometerV2", &mods, &progress).unwrap();
+    assert!(mods.join("S2.SpeedometerV2/mod.json").is_file(), "{text}");
+    for line in lines.lock().unwrap().iter() {
+        println!("{line}");
+    }
+    let _ = std::fs::remove_dir_all(mods.parent().unwrap().parent().unwrap());
 }

@@ -4,19 +4,26 @@
 
 const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : null;
 const $ = (id) => document.getElementById(id);
-let form = -1, lastSeq = 0, installSeq = 0, tabChosen = false;
+let form = -1, lastSeq = 0, installSeq = 0, modsSeq = 0, tabChosen = false;
 
 // ---- Tabs ----
 
+let modsOpened = false;
 function showTab(name, byPlayer) {
-  for (const tab of ["install", "signin"]) {
+  for (const tab of ["install", "signin", "mods"]) {
     $("tab-" + tab).setAttribute("aria-selected", String(tab === name));
     $("panel-" + tab).hidden = tab !== name;
   }
   if (byPlayer) tabChosen = true;
+  // Thunderstore's list is fetched the first time the tab opens.
+  if (name === "mods" && !modsOpened) {
+    modsOpened = true;
+    invoke("search_mods", { query: $("mods-query").value });
+  }
 }
 $("tab-install").addEventListener("click", () => showTab("install", true));
 $("tab-signin").addEventListener("click", () => showTab("signin", true));
+$("tab-mods").addEventListener("click", () => showTab("mods", true));
 
 // ---- Shared ----
 
@@ -68,6 +75,127 @@ $("choose").addEventListener("click", () => invoke("choose_game_folder").catch((
 $("check").addEventListener("click", () => invoke("check_install"));
 $("install").addEventListener("click", () => invoke("install_now"));
 $("uninstall").addEventListener("click", () => invoke("uninstall_now", { removeMods: $("remove-mods").checked }));
+
+// ---- Mods ----
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function modButton(label, action, name, busy, extraClass) {
+  const button = element("button", "ghost" + (extraClass ? " " + extraClass : ""), label);
+  button.dataset.action = action;
+  button.dataset.name = name;
+  button.disabled = busy;
+  return button;
+}
+
+function count(n) {
+  return n >= 1000000 ? (n / 1000000).toFixed(1) + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n);
+}
+
+// Lists are rebuilt only when they change, so hover and focus aren't lost every poll.
+let resultsKey = "", installedKey = "";
+
+function renderResults(mods) {
+  const key = JSON.stringify([mods.results, mods.busy, mods.workingOn]);
+  if (key === resultsKey) return;
+  resultsKey = key;
+  const list = $("mods-results");
+  list.replaceChildren();
+  for (const p of mods.results) {
+    const item = element("li", "mod");
+    const text = element("div", "mod-text");
+    const title = element("div", "mod-title", p.name.replace(/_/g, " "));
+    title.appendChild(element("small", "", `by ${p.owner} · ${p.version}`));
+    text.appendChild(title);
+    text.appendChild(element("div", "mod-desc", p.description));
+    const meta = element("div", "mod-meta", `${count(p.downloads)} downloads · updated ${p.updated}`);
+    if (p.installed) meta.appendChild(element("span", "tag", p.installed === p.version ? " · installed" : ` · ${p.installed} installed`));
+    text.appendChild(meta);
+    item.appendChild(text);
+    const actions = element("div", "mod-actions");
+    const working = mods.busy && mods.workingOn === p.fullName;
+    const label = working ? "Working…" : !p.installed ? "Install" : p.installed === p.version ? "Reinstall" : "Update";
+    actions.appendChild(modButton(label, "install", p.fullName, mods.busy));
+    item.appendChild(actions);
+    list.appendChild(item);
+  }
+}
+
+function renderInstalled(mods) {
+  const key = JSON.stringify([mods.installed, mods.busy, mods.workingOn]);
+  if (key === installedKey) return;
+  installedKey = key;
+  const list = $("mods-installed");
+  list.replaceChildren();
+  for (const p of mods.installed) {
+    const item = element("li", "mod");
+    const text = element("div", "mod-text");
+    const title = element("div", "mod-title", p.fullName.replace(/_/g, " "));
+    title.appendChild(element("small", "", p.version + (p.dependency ? " · needed by another mod" : "")));
+    text.appendChild(title);
+    text.appendChild(element("div", "mod-meta", p.folders.join(", ")));
+    item.appendChild(text);
+    const actions = element("div", "mod-actions");
+    if (p.latest && p.latest !== p.version)
+      actions.appendChild(modButton(mods.busy && mods.workingOn === p.fullName ? "Working…" : `Update to ${p.latest}`,
+        "install", p.fullName, mods.busy));
+    actions.appendChild(modButton("Remove", "remove", p.fullName, mods.busy, "danger"));
+    item.appendChild(actions);
+    list.appendChild(item);
+  }
+}
+
+let targetShown = "", modsFolder = "";
+function renderMods(mods, events) {
+  modsFolder = mods.folder;
+  if (mods.target !== targetShown) {
+    targetShown = mods.target;
+    document.querySelector(`input[name=mods-target][value=${mods.target === "folder" ? "folder" : "game"}]`).checked = true;
+  }
+  $("mods-choose").hidden = mods.target !== "folder";
+  $("mods-choose").disabled = mods.busy;
+  $("mods-dir").textContent = mods.modsDir ||
+    (mods.target === "folder" ? "Choose a folder for your PS4's mods." : "Choose the game folder on the Install tab first.");
+  const shown = mods.results.length, all = shown >= 40;
+  $("mods-count").textContent = !mods.loaded ? "" :
+    !mods.query.trim() ? `The ${shown} most downloaded of ${mods.total} mods. Search to find others.`
+      : all ? `The ${shown} most downloaded matches. Add words to narrow it down.`
+        : `${shown} ${shown === 1 ? "match" : "matches"} of ${mods.total} mods.`;
+  renderResults(mods);
+  renderInstalled(mods);
+  setMessage($("mods-result"), mods.result, false);
+  const seq = appendLog($("mods-log"), events);
+  if (seq) modsSeq = seq;
+}
+
+for (const radio of document.querySelectorAll("input[name=mods-target]"))
+  radio.addEventListener("change", async () => {
+    // A PS4 folder is asked for the first time only; cancelling keeps the game folder.
+    if (radio.value === "folder" && !modsFolder) await invoke("choose_mods_folder").catch(() => {});
+    else await invoke("set_mods_target", { target: radio.value });
+    targetShown = ""; // show what the helper chose on the next poll
+  });
+$("mods-choose").addEventListener("click", () => invoke("choose_mods_folder").catch(() => {}));
+let searchTimer = 0;
+$("mods-query").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => invoke("search_mods", { query: $("mods-query").value }), 300);
+});
+$("mods-search").addEventListener("submit", (event) => {
+  event.preventDefault();
+  invoke("search_mods", { query: $("mods-query").value });
+});
+for (const list of [$("mods-results"), $("mods-installed")])
+  list.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button || button.disabled) return;
+    invoke(button.dataset.action === "remove" ? "remove_mod" : "install_mod", { fullName: button.dataset.name });
+  });
 
 // ---- Sign in ----
 
@@ -172,12 +300,13 @@ function render(state) {
   }
   renderInstall(state.install, state.installEvents);
   renderSignIn(state);
-  document.body.style.cursor = state.busy || state.install.busy ? "progress" : "";
+  renderMods(state.mods, state.modsEvents);
+  document.body.style.cursor = state.busy || state.install.busy || state.mods.busy ? "progress" : "";
 }
 
 async function poll() {
   try {
-    render(await invoke("get_state", { since: lastSeq, installSince: installSeq }));
+    render(await invoke("get_state", { since: lastSeq, installSince: installSeq, modsSince: modsSeq }));
   } catch (error) {
     setMessage($("result"), { text: "Something went wrong: " + error, kind: "error" }, false);
   }

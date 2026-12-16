@@ -36,6 +36,7 @@
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button class="tab" role="tab" id="tab-install" aria-controls="panel-install" aria-selected="true">Install</button>
     <button class="tab" role="tab" id="tab-signin" aria-controls="panel-signin" aria-selected="false">Sign in</button>
+    <button class="tab" role="tab" id="tab-mods" aria-controls="panel-mods" aria-selected="false">Mods</button>
   </nav>
 
   <!-- Install -->
@@ -115,6 +116,47 @@
     <section class="tile" aria-labelledby="activity-title">
       <h2 id="activity-title"><span class="step">3</span>Activity</h2>
       <ul class="log" id="activity"></ul>
+    </section>
+  </div>
+
+  <!-- Mods -->
+  <div class="panel" id="panel-mods" role="tabpanel" aria-labelledby="tab-mods" hidden>
+    <p class="lead">Finds mods on <strong>Thunderstore</strong> and installs them with the mods they need.
+      Texture packs (RPaks) are converted for the PS4 as they're installed. Plugins (Windows DLLs) don't work on PS4 Northstar.</p>
+
+    <section class="tile" aria-labelledby="where-title">
+      <h2 id="where-title"><span class="step">1</span>Where mods go</h2>
+      <label class="choice"><input type="radio" name="mods-target" value="game">
+        <span class="choice-text"><strong>The game folder for shadPS4</strong>
+          <small>The folder chosen on the Install tab.</small></span></label>
+      <label class="choice"><input type="radio" name="mods-target" value="folder">
+        <span class="choice-text"><strong>A folder to upload to a PS4</strong>
+          <small>Mods go in R2Northstar\mods inside it. Upload that R2Northstar folder to /data/northstar_ps4 over FTP,
+            as in the installation guide.</small></span></label>
+      <div class="row">
+        <code class="path" id="mods-dir">No folder chosen</code>
+        <button class="ghost" id="mods-choose" hidden>Choose…</button>
+      </div>
+    </section>
+
+    <section class="tile" aria-labelledby="find-title">
+      <h2 id="find-title"><span class="step">2</span>Find mods</h2>
+      <form id="mods-search" class="search">
+        <input type="text" id="mods-query" autocomplete="off" spellcheck="false" placeholder="Search Thunderstore, for example: skin, speedometer, map" aria-label="Search Thunderstore">
+      </form>
+      <p class="note" id="mods-count"></p>
+      <ul class="mods" id="mods-results" aria-label="Search results" data-empty="No mods match."></ul>
+      <div id="mods-result" role="status"></div>
+    </section>
+
+    <section class="tile" aria-labelledby="installed-title">
+      <h2 id="installed-title"><span class="step">3</span>Installed from Thunderstore</h2>
+      <ul class="mods" id="mods-installed" aria-label="Installed mods" data-empty="None yet. Mods you install here are listed here, for updating or removing."></ul>
+    </section>
+
+    <section class="tile" aria-labelledby="mods-progress-title">
+      <h2 id="mods-progress-title"><span class="step">4</span>Progress</h2>
+      <ul class="log" id="mods-log"></ul>
     </section>
   </div>
 

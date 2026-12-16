@@ -19,7 +19,9 @@ mod gui;
 mod install;
 mod lsx;
 mod options;
+mod rpak;
 mod service;
+mod thunderstore;
 
 #[cfg(test)]
 mod tests;
