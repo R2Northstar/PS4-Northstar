@@ -250,6 +250,10 @@ inline bool ConvertRpakTexturesToPs4(std::vector<std::uint8_t>& rpak,
     std::vector<RpakTextureConversionSpec> textures;
     for (std::size_t i = 0; i < assetCount; ++i) {
         const std::size_t descriptor = assetsOffset + i * kAssetSize;
+        if (IsRpakShaderType(RpakReadU32(rpak.data() + descriptor + 68))) {
+            error = "it holds PC shaders, which the PS4 cannot run";
+            return false;
+        }
         if (RpakReadU32(rpak.data() + descriptor + 68) != kTextureType) continue;
         RpakTextureConversionSpec texture;
         texture.descriptor = descriptor;

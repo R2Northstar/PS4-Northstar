@@ -208,7 +208,16 @@ int main(int argc, char** argv) {
         std::memcpy(datatablePak.data() + assetHeader + 68, "shdr", 4);
         datatablePak[6] = 0;
         assert(InspectRpakTexturePlatforms(datatablePak.data(), datatablePak.size(), platforms));
+        assert(platforms.shaders == 1 && !IsSupportedPs4TextureRpak(platforms));
+        // A TF1 map port's patch pak: PS4 textures and materials beside PC
+        // shader sets. The shaders would abort materialsystem_ps4.
+        std::memcpy(datatablePak.data() + assetHeader + 68, "shds", 4);
+        assert(InspectRpakTexturePlatforms(datatablePak.data(), datatablePak.size(), platforms));
+        assert(platforms.shaders == 1);
+        platforms.textures = platforms.ps4 = platforms.materials = 1;
         assert(!IsSupportedPs4TextureRpak(platforms));
+        platforms.shaders = 0;
+        assert(IsSupportedPs4TextureRpak(platforms));
     }
     texturePak.resize(texturePak.size() - 1);
     assert(!InspectRpakTexturePlatforms(texturePak.data(), texturePak.size(), platforms));
